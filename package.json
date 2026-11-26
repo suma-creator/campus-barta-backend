@@ -1,0 +1,47 @@
+{
+  "name": "campus-barta-backend",
+  "version": "0.1.0",
+  "private": true,
+  "main": "src/server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "migrate": "node scripts/migrate.js",
+    "seed": "node scripts/seed.js",
+    "token": "node scripts/make-token.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cors": "^2.8.6",
+    "dotenv": "^16.6.1",
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.3",
+    "pdfkit": "^0.15.0",
+    "pg": "^8.23.1"
+  },
+  "description": "Node.js + Express + Supabase PostgreSQL. Flutter never talks to the database; it only calls this API.",
+  "directories": {
+    "test": "test"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/suma-creator/campus-barta-backend.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/suma-creator/campus-barta-backend/issues"
+  },
+  "homepage": "https://github.com/suma-creator/campus-barta-backend#readme",
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}
