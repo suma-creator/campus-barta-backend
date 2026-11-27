@@ -45,6 +45,25 @@ function parseEntries(entries, allowed) {
   });
 }
 
+
+function parseAttendanceSession(classDate, classNoValue) {
+  if (typeof classDate !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(classDate)) {
+    throw new ApiError(400, 'class_date must be YYYY-MM-DD');
+  }
+  const date = new Date(classDate + 'T00:00:00Z');
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== classDate) {
+    throw new ApiError(400, 'class_date is not a valid date');
+  }
+  if (date.getTime() > Date.now() + 36 * 3600 * 1000) {
+    throw new ApiError(400, 'class_date cannot be in the future');
+  }
+  const classNo = classNoValue === undefined ? 1 : Number(classNoValue);
+  if (!Number.isInteger(classNo) || classNo < 1 || classNo > 4) {
+    throw new ApiError(400, 'class_no must be 1 to 4');
+  }
+  return { classDate, classNo };
+}
+
 function parseAttendance(body) {
   if (!body || typeof body !== 'object') throw new ApiError(400, 'Invalid body');
   const d = body.class_date;
@@ -66,4 +85,4 @@ function parseAttendance(body) {
   return { classDate: d, classNo, records };
 }
 
-module.exports = { isUuid, parseMark, parseEntries, parseAttendance };
+module.exports = { isUuid, parseMark, parseEntries, parseAttendance, parseAttendanceSession };
