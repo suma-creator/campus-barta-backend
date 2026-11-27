@@ -1,3 +1,4 @@
+const { createAccount } = require('../services/accountService');
 // Administrator / Controller of Examination. Mounted at /api/admin for role = admin.
 // There is deliberately NO route that lets an admin edit marks: they review, publish,
 // or authorise a correction (which reopens the sheet for the teacher/examiner).
@@ -55,14 +56,18 @@ router.post('/assignments', async (req, res) => {
     }
 
     await c.query('delete from course_assignments where course_id=$1 and batch=$2', [course_id, batch.trim()]);
+    const examinerPart = course_teacher_final_part === 'A' ? 'B' : 'A';
+
     await c.query(
-      `insert into course_assignments (course_id, batch, teacher_id, role, final_part)
-       values ($1,$2,$3,'course_teacher',$4), ($1,$2,$5,'examiner',null)`,
-      [course_id, batch.trim(), course_teacher_id, course_teacher_final_part, examiner_id]);
+      `insert into course_assignments
+        (course_id, batch, teacher_id, role, final_part)
+       values
+        ($1, $2, $3, 'course_teacher', $4),
+        ($1, $2, $5, 'examiner', $6)`,
+      [course_id, batch.trim(), course_teacher_id, course_teacher_final_part, examiner_id, examinerPart]);
     await c.query(
       `insert into result_sheets (course_id, batch) values ($1,$2)
        on conflict (course_id, batch) do nothing`, [course_id, batch.trim()]);
-    const examinerPart = course_teacher_final_part === 'A' ? 'B' : 'A';
     await audit(c, req.user.id, 'course.assignment.update', 'course_assignment', `${course_id}:${batch.trim()}`,
       null, { course_teacher_id, course_teacher_final_part, examiner_id, examiner_final_part: examinerPart });
     return { course_id, batch: batch.trim(), course_teacher_id, course_teacher_final_part,
@@ -126,3 +131,16 @@ router.post('/sheets/:id/correction', async (req, res) => {
 });
 
 module.exports = router;
+
+// Create a student account
+router.post('/users/students', async (req, res) => {
+  const user = await createAccount(req.body || {}, 'student', req.user.id);
+  res.status(201).json({ ok: true, user });
+});
+
+// Create a teacher account
+router.post('/users/teachers', async (req, res) => {
+  const user = await createAccount(req.body || {}, 'teacher', req.user.id);
+  res.status(201).json({ ok: true, user });
+});
+

@@ -37,8 +37,14 @@ async function assignedRole(q, sheet, userId, required) {
 
 async function loadRoster(q, sheet) {
   const { rows } = await q.query(
-    `select u.id, u.login_id, u.name from enrollments e join users u on u.id = e.student_id
-      where e.course_id = $1 and u.batch = $2 order by u.login_id`, [sheet.course_id, sheet.batch]);
+    `select u.id, u.login_id, u.name
+       from enrollments e
+       join users u on u.id = e.student_id
+      where e.course_id = $1
+      order by u.login_id`,
+    [sheet.course_id]
+  );
+
   return rows;
 }
 
