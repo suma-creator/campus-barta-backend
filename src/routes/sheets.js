@@ -2,7 +2,7 @@
 const router = require('express').Router();
 const { pool, withTx } = require('../db');
 const { ApiError } = require('../errors');
-const { parseEntries, parseAttendance } = require('../validate');
+const { parseEntries, parseAttendance, parseAttendanceSession } = require('../validate');
 const { audit } = require('../audit');
 const { attendanceResult } = require('../calc');
 const CFG = require('../config');
@@ -89,6 +89,30 @@ router.put('/:id/exam-marks', (req, res) =>
   saveMarks(req, res, { role: 'examiner', statusCol: 'examiner_status' }));
 router.put('/:id/part-b', (req, res) =>
   saveMarks(req, res, { role: 'examiner', statusCol: 'examiner_status' }));
+
+
+ // Load or review one attendance session for the assigned course teacher.
+router.get('/:id/attendance', async (req, res) => {
+  const { classDate, classNo } = parseAttendanceSession(req.query.class_date, req.query.class_no);
+  const sheet = await S.getSheet(pool, req.params.id);
+  await S.assignedRole(pool, sheet, req.user.id, 'course_teacher');
+  const roster = await S.loadRoster(pool, sheet);
+  const { rows } = await pool.query(
+    `select student_id, present
+       from attendance_records
+      where sheet_id = $1 and class_date = $2 and class_no = $3`,
+    [sheet.id, classDate, classNo]
+  );
+  const saved = new Map(rows.map((r) => [r.student_id, r.present]));
+  res.json({
+    class_date: classDate,
+    class_no: classNo,
+    students: roster.map((student) => ({
+      ...student,
+      present: saved.has(student.id) ? saved.get(student.id) : null
+    }))
+  });
+});
 
 // Course teacher: one class session. Must cover every enrolled student.
 router.post('/:id/attendance', async (req, res) => {
