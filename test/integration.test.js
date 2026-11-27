@@ -29,7 +29,7 @@ test('result workflow and access control', { skip }, async (t) => {
   const roles = (await pool.query(`select u.login_id, a.role from course_assignments a join users u on u.id=a.teacher_id where a.course_id=$1`, [sheet.course_id])).rows;
   const CT = roles.find((r) => r.role === 'course_teacher').login_id, EX = roles.find((r) => r.role === 'examiner').login_id;
   const OTHER = (await pool.query(`select login_id from users where role='teacher' and login_id not in ($1,$2) limit 1`, [CT, EX])).rows[0].login_id;
-  const students = (await pool.query(`select id from users where role='student' order by login_id`)).rows.map((r) => r.id);
+  const students = (await pool.query(`select id from users where role='student' and batch=(select batch from result_sheets where id=$1) order by login_id`, [sheet.id])).rows.map((r) => r.id);
 
   await t.test('authentication and role gates', async () => {
     assert.equal((await call(null, 'GET', '/api/me/results')).status, 401);
