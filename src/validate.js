@@ -47,7 +47,7 @@ function parseEntries(entries, allowed) {
 
 
 function parseAttendanceSession(classDate, classNoValue) {
-  if (typeof classDate !== 'string' || !/^\\d{4}-\\d{2}-\\d{2}$/.test(classDate)) {
+  if (typeof classDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(classDate)) {
     throw new ApiError(400, 'class_date must be YYYY-MM-DD');
   }
   const date = new Date(classDate + 'T00:00:00Z');
