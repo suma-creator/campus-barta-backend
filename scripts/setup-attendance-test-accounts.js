@@ -8,8 +8,6 @@
 require('dotenv').config();
 
 const crypto = require('node:crypto');
-const readline = require('node:readline/promises');
-const { stdin, stdout } = require('node:process');
 const { pool, withTx } = require('../src/db');
 const { createAccount } = require('../src/services/accountService');
 const { audit } = require('../src/audit');
@@ -52,20 +50,12 @@ async function main() {
     throw new Error('DATABASE_URL, SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be configured in .env');
   }
 
-  const rl = readline.createInterface({ input: stdin, output: stdout });
-  try {
-    console.log('\nCampus Barta — ICT attendance test setup');
-    console.log('Student: meuthecatt@gmail.com | ICT | Batch 2022-23 | Semester 6');
-    console.log('Teacher: bisupal670@gmail.com | ICT');
-    console.log('Course: ICT 3205 — Theory of Computation');
-    console.log('This will create/reuse accounts and add enrollment/assignment records.');
-    const confirmation = await rl.question('Type CREATE to continue: ');
-    if (confirmation.trim() !== 'CREATE') {
-      console.log('Cancelled. No changes made.');
-      return;
-    }
-  } finally {
-    rl.close();
+  console.log('\nCampus Barta — ICT attendance test setup');
+  console.log('Student: meuthecatt@gmail.com | ICT | Batch 2022-23 | Semester 6');
+  console.log('Teacher: bisupal670@gmail.com | ICT');
+  console.log('Course: ICT 3205 — Theory of Computation');
+  if (!process.argv.includes('--confirm')) {
+    throw new Error('Confirmation required. Run: node scripts/setup-attendance-test-accounts.js --confirm');
   }
 
   const admin = await pool.query(
