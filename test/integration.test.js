@@ -108,6 +108,11 @@ test('result workflow and access control', { skip }, async (t) => {
     const rec = (p0) => students.map((id, i) => ({ student_id: id, present: i === 0 ? p0 : true }));
     assert.equal((await call(CT, 'POST', `/api/sheets/${sheet.id}/attendance`, { class_date: '2026-09-20', records: rec(true) })).status, 200);
     assert.equal((await call(CT, 'POST', `/api/sheets/${sheet.id}/attendance`, { class_date: '2026-09-20', records: rec(false) })).status, 200);
+    const sessionView = await call(CT, 'GET', `/api/sheets/${sheet.id}/attendance?class_date=2026-09-20&class_no=1`);
+    assert.equal(sessionView.status, 200);
+    assert.equal(sessionView.body.students.length, students.length);
+    assert.equal(sessionView.body.students[0].present, false);
+    assert.equal((await call(EX, 'GET', `/api/sheets/${sheet.id}/attendance?class_date=2026-09-20`)).status, 403);
     const attendanceStudents = await pool.query(
       'select id, login_id from users where id = any($1::uuid[]) order by login_id',
       [students.slice(0, 2)]
