@@ -41,20 +41,20 @@ GPA/CGPA = sum(GP x credit) / sum(credit); F courses are excluded from credits a
 
 Teacher / examiner (`/api/sheets`, role teacher, and assigned to the sheet):
 `GET /mine`, `GET /:id`, `PUT /:id/marks` (CT1-4 + Course Teacher's assigned Part A or B), `PUT /:id/exam-marks` (Examiner's opposite part; legacy `/part-b` alias retained),
-`POST /:id/attendance` (course teacher; one class, every student), `POST /:id/submit` (locks your side).
+`GET /:id/attendance?class_date=YYYY-MM-DD&class_no=1` (course teacher; load/review one class session), `POST /:id/attendance` (course teacher; save one class session for every enrolled student), `POST /:id/submit` (locks your side).
 
 Admin (`/api/admin`): `GET /assignments`, `POST /assignments` `{course_id, batch, course_teacher_id, course_teacher_final_part: A|B, examiner_id}` (Examiner automatically gets the opposite part), `GET /sheets?status=`, `GET /sheets/:id/preview`, `POST /sheets/:id/publish`,
 `POST /sheets/:id/correction` `{component: teacher|examiner|both, reason}`. No route edits marks.
 
 Student (`/api/me`, id always from the JWT):
-`GET /results` (all semesters, GPA, CGPA), `GET /results/:semester`, `GET /marksheet/:semester` (PDF).
+`GET /attendance` (view-only, course-wise held/present/absent, attendance percentage and marks for the authenticated student), `GET /results` (all semesters, GPA, CGPA), `GET /results/:semester`, `GET /marksheet/:semester` (PDF).
 
 ## How the rules are enforced
 
 - Role and account status are re-read from the DB on every request; identity is never taken from the body.
 - Admin selects whether the Course Teacher evaluates Part A or Part B; the assigned Examiner automatically evaluates the opposite part.
 - The two roles must belong to different active teachers. The database trigger enforces this and permits only one assignment per role for each course+batch.
-- Each teacher can read/write only their assigned final part. The Course Teacher additionally manages CT/Assignment and attendance; the Examiner cannot read CT/attendance or the Course Teacher's final part.
+- Each teacher can read/write only their assigned final part. The Course Teacher additionally manages CT/Assignment and attendance; the Examiner cannot read CT/attendance or the Course Teacher's final part. Attendance rosters include only enrolled users with the student role and the assigned batch.
 - An assignment cannot be changed after marks or attendance have been entered, or after either side has been submitted.
 - Submitting locks that side (409 on later edits). Only an admin correction reopens it, with a reason, in the audit log.
 - Students read only the `results` snapshot written at publish, only for sheets with status `published`.
