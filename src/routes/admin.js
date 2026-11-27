@@ -13,7 +13,7 @@ const S = require('../sheets');
 // Admin assigns the Course Teacher's final part; the Examiner receives the opposite part.
 router.get('/assignments', async (req, res) => {
   const { rows } = await pool.query(
-    `select a.course_id, a.batch, c.code, c.title,
+    `select ct.course_id, ct.batch, c.code, c.title,
             ct.teacher_id as course_teacher_id, uct.name as course_teacher_name,
             ct.final_part as course_teacher_final_part,
             ex.teacher_id as examiner_id, uex.name as examiner_name,
@@ -130,8 +130,6 @@ router.post('/sheets/:id/correction', async (req, res) => {
   res.json({ ok: true });
 });
 
-module.exports = router;
-
 // Create a student account
 router.post('/users/students', async (req, res) => {
   const user = await createAccount(req.body || {}, 'student', req.user.id);
@@ -144,3 +142,4 @@ router.post('/users/teachers', async (req, res) => {
   res.status(201).json({ ok: true, user });
 });
 
+module.exports = router;
