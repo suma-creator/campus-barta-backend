@@ -4,12 +4,48 @@ const router = require('express').Router();
 const { pool, withTx } = require('../db');
 const { ApiError } = require('../errors');
 const { loadStudentView } = require('../studentView');
+const { attendanceResult } = require('../calc');
+const S = require('../sheets');
 const { renderMarksheet } = require('../pdf');
 
 function semesterParam(v) {
   if (!/^[1-8]$/.test(v)) throw new ApiError(400, 'semester must be 1 to 8');
   return Number(v);
 }
+
+
+// View-only attendance for the authenticated student.
+// The student ID is always taken from the verified JWT, never from query/body input.
+router.get('/attendance', async (req, res) => {
+  const { rows } = await pool.query(
+    `select c.id as course_id, c.code, c.title, c.semester_no,
+            count(ar.id)::int as held,
+            (count(ar.id) filter (where ar.present))::int as present
+       from enrollments e
+       join users u on u.id = e.student_id
+       join courses c on c.id = e.course_id
+       left join result_sheets s on s.course_id = c.id and s.batch = u.batch
+       left join attendance_records ar
+         on ar.sheet_id = s.id and ar.student_id = u.id
+      where e.student_id = $1
+      group by c.id, c.code, c.title, c.semester_no
+      order by c.semester_no, c.code`,
+    [req.user.id]
+  );
+
+  const { attendanceScale } = await S.loadScales(pool);
+  const attendance = rows.map((course) => {
+    const result = attendanceResult(course.present, course.held, attendanceScale);
+    return {
+      ...course,
+      absent: course.held - course.present,
+      attendance_percent: result.percent,
+      attendance_marks: result.marks
+    };
+  });
+
+  res.json({ attendance });
+});
 
 router.get('/results', async (req, res) => {
   res.json(await loadStudentView(pool, req.user.id));
