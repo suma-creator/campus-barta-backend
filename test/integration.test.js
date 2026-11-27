@@ -108,6 +108,23 @@ test('result workflow and access control', { skip }, async (t) => {
     const rec = (p0) => students.map((id, i) => ({ student_id: id, present: i === 0 ? p0 : true }));
     assert.equal((await call(CT, 'POST', `/api/sheets/${sheet.id}/attendance`, { class_date: '2026-09-20', records: rec(true) })).status, 200);
     assert.equal((await call(CT, 'POST', `/api/sheets/${sheet.id}/attendance`, { class_date: '2026-09-20', records: rec(false) })).status, 200);
+    const attendanceStudents = await pool.query(
+      'select id, login_id from users where id = any($1::uuid[]) order by login_id',
+      [students.slice(0, 2)]
+    );
+    for (const student of attendanceStudents.rows) {
+      const ownView = await call(student.login_id, 'GET', '/api/me/attendance');
+      const ownCourse = ownView.body.attendance.find((x) => x.course_id === sheet.course_id);
+      const expected = await pool.query(
+        `select count(*)::int as held,
+                (count(*) filter (where present))::int as present
+           from attendance_records where sheet_id=$1 and student_id=$2`,
+        [sheet.id, student.id]
+      );
+      assert.equal(ownCourse.held, expected.rows[0].held);
+      assert.equal(ownCourse.present, expected.rows[0].present);
+      assert.ok(!JSON.stringify(ownView.body).includes(student.id));
+    }
     assert.equal((await call(CT, 'POST', `/api/sheets/${sheet.id}/attendance`, { class_date: '2026-09-21', records: rec(true).slice(1) })).status, 400);
     assert.equal((await call(CT, 'POST', `/api/sheets/${sheet.id}/submit`)).status, 200);
     assert.equal((await call(CT, 'PUT', `/api/sheets/${sheet.id}/marks`, { entries: [{ student_id: students[0], part_a: 1 }] })).status, 409); // locked
