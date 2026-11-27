@@ -40,9 +40,9 @@ async function loadRoster(q, sheet) {
     `select u.id, u.login_id, u.name
        from enrollments e
        join users u on u.id = e.student_id
-      where e.course_id = $1
+      where e.course_id = $1 and u.batch = $2
       order by u.login_id`,
-    [sheet.course_id]
+    [sheet.course_id, sheet.batch]
   );
 
   return rows;
