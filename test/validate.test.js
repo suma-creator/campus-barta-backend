@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseMark, parseEntries, parseAttendance } = require('../src/validate');
+const { parseMark, parseEntries, parseAttendance, parseAttendanceSession } = require('../src/validate');
 
 const id = '123e4567-e89b-42d3-a456-426614174000';
 test('marks validation rejects blank, text, negative, above max, too many decimals', () => {
@@ -28,4 +28,12 @@ test('attendance body validation', () => {
   assert.throws(() => parseAttendance({ ...ok, class_date: '2026-02-30' }), (e) => e.status === 400);
   assert.throws(() => parseAttendance({ ...ok, class_date: '2999-01-01' }), (e) => e.status === 400);
   assert.throws(() => parseAttendance({ ...ok, records: [{ student_id: id, present: 'yes' }] }), (e) => e.status === 400);
+});
+
+test('attendance session query validation', () => {
+  assert.deepEqual(parseAttendanceSession('2026-08-01', '2'), {
+    classDate: '2026-08-01', classNo: 2
+  });
+  assert.throws(() => parseAttendanceSession('2026-02-30', '1'), (e) => e.status === 400);
+  assert.throws(() => parseAttendanceSession('2026-08-01', '5'), (e) => e.status === 400);
 });
