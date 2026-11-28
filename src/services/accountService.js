@@ -123,15 +123,23 @@ async function createAccount(body, role, actorId) {
 
   const common = validateCommon(body);
 
+  // Campus Barta pilot scope: ICT Department only.
+  const department = await pool.query(
+    'SELECT id FROM departments WHERE id=$1 AND code=$2',
+    [common.department_id, 'ICT']
+  );
+  if (!department.rows[0]) throw new ApiError(400, 'এই পর্যায়ে শুধু ICT Department-এর account তৈরি করা যাবে');
+
   let extra = {};
 
   if (role === 'student') {
     const batch = requiredString(body.batch, 'batch', 30);
+    if (batch !== '2022-23') throw new ApiError(400, 'এই পর্যায়ে শুধু 2022-23 Batch-এর Student account তৈরি করা যাবে');
     const section = optionalString(body.section, 'section', 30);
 
     const semester = Number(body.current_semester);
-    if (!Number.isInteger(semester) || semester < 1 || semester > 12) {
-      throw new ApiError(400, 'current_semester must be between 1 and 12');
+    if (!Number.isInteger(semester) || semester < 1 || semester > 8) {
+      throw new ApiError(400, 'current_semester must be between 1 and 8');
     }
 
     extra = { batch, section, current_semester: semester };
