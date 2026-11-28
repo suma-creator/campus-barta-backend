@@ -505,4 +505,99 @@ router.post('/calendar/:id/delete', async (req, res) => {
   res.json({ ok: true });
 });
 
+
+const ROUTINE_CHANGE_TYPES = ['cancelled', 'rescheduled', 'room_changed'];
+function validateRoutineChange(body) {
+  const routine_id = typeof body.routine_id === 'string' ? body.routine_id.trim() : '';
+  const class_date = typeof body.class_date === 'string' ? body.class_date.trim() : '';
+  const change_type = body.change_type;
+  const message = typeof body.message === 'string' ? body.message.trim() : '';
+  const new_start_time = body.new_start_time || null;
+  const new_end_time = body.new_end_time || null;
+  const new_room = typeof body.new_room === 'string' ? body.new_room.trim() : null;
+  if (!ROUTINE_UUID.test(routine_id)) throw new ApiError(400, 'A valid routine_id is required');
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(class_date) || Number.isNaN(Date.parse(class_date))) {
+    throw new ApiError(400, 'class_date must use YYYY-MM-DD');
+  }
+  if (!ROUTINE_CHANGE_TYPES.includes(change_type)) throw new ApiError(400, 'Invalid change_type');
+  if (!message || message.length > 500) throw new ApiError(400, 'A message is required (maximum 500 characters)');
+  if (change_type === 'rescheduled') {
+    if (typeof new_start_time !== 'string' || typeof new_end_time !== 'string' ||
+        !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(new_start_time) ||
+        !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(new_end_time) || new_start_time >= new_end_time) {
+      throw new ApiError(400, 'A valid new_start_time and new_end_time are required for rescheduling');
+    }
+  } else if (new_start_time || new_end_time) {
+    throw new ApiError(400, 'New time is only allowed for rescheduled classes');
+  }
+  if (change_type === 'room_changed' && !new_room) throw new ApiError(400, 'new_room is required for a room change');
+  if (new_room && new_room.length > 80) throw new ApiError(400, 'new_room must be 80 characters or fewer');
+  return { routine_id, class_date, change_type, message, new_start_time, new_end_time, new_room };
+}
+
+router.get('/routine-changes', async (req, res) => {
+  const { rows } = await pool.query(
+    `select ch.id, ch.routine_id, ch.class_date, ch.change_type, ch.new_start_time,
+            ch.new_end_time, ch.new_room, ch.message, r.batch, r.semester_no, r.weekday,
+            to_char(r.start_time, 'HH24:MI') as start_time,
+            to_char(r.end_time, 'HH24:MI') as end_time, r.room as original_room,
+            c.code, c.title
+       from class_routine_changes ch
+       join class_routines r on r.id=ch.routine_id
+       join courses c on c.id=r.course_id
+      where r.batch='2022-23'
+      order by ch.class_date, r.start_time`);
+  res.json({ changes: rows });
+});
+
+router.post('/routine-changes', async (req, res) => {
+  const change = validateRoutineChange(req.body || {});
+  const routine = await pool.query(
+    "select r.id from class_routines r join courses c on c.id=r.course_id join departments d on d.id=c.department_id where r.id=$1 and r.batch='2022-23' and d.code='ICT'",
+    [change.routine_id]);
+  if (!routine.rows[0]) throw new ApiError(404, 'ICT 2022-23 routine entry not found');
+  const created = await withTx(async (c) => {
+    const { rows } = await c.query(
+      `insert into class_routine_changes
+        (routine_id,class_date,change_type,new_start_time,new_end_time,new_room,message,created_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8) returning *`,
+      [change.routine_id,change.class_date,change.change_type,change.new_start_time,change.new_end_time,change.new_room,change.message,req.user.id]);
+    await audit(c, req.user.id, 'routine.change.create', 'class_routine_change', rows[0].id, null, rows[0]);
+    return rows[0];
+  });
+  res.status(201).json({ ok: true, change: created });
+});
+
+router.post('/routine-changes/:id/update', async (req, res) => {
+  if (!ROUTINE_UUID.test(req.params.id)) throw new ApiError(400, 'Invalid routine change ID');
+  const change = validateRoutineChange(req.body || {});
+  const updated = await withTx(async (c) => {
+    const previous = await c.query('select * from class_routine_changes where id=$1 for update', [req.params.id]);
+    if (!previous.rows[0]) throw new ApiError(404, 'Routine change not found');
+    const routine = await c.query(
+      "select r.id from class_routines r join courses c on c.id=r.course_id join departments d on d.id=c.department_id where r.id=$1 and r.batch='2022-23' and d.code='ICT'",
+      [change.routine_id]);
+    if (!routine.rows[0]) throw new ApiError(404, 'ICT 2022-23 routine entry not found');
+    const { rows } = await c.query(
+      `update class_routine_changes set routine_id=$2,class_date=$3,change_type=$4,
+        new_start_time=$5,new_end_time=$6,new_room=$7,message=$8,updated_at=now()
+       where id=$1 returning *`,
+      [req.params.id,change.routine_id,change.class_date,change.change_type,change.new_start_time,change.new_end_time,change.new_room,change.message]);
+    await audit(c, req.user.id, 'routine.change.update', 'class_routine_change', req.params.id, previous.rows[0], rows[0]);
+    return rows[0];
+  });
+  res.json({ ok: true, change: updated });
+});
+
+router.post('/routine-changes/:id/delete', async (req, res) => {
+  if (!ROUTINE_UUID.test(req.params.id)) throw new ApiError(400, 'Invalid routine change ID');
+  await withTx(async (c) => {
+    const { rows } = await c.query('delete from class_routine_changes where id=$1 returning *', [req.params.id]);
+    if (!rows[0]) throw new ApiError(404, 'Routine change not found');
+    await audit(c, req.user.id, 'routine.change.delete', 'class_routine_change', req.params.id, rows[0], null);
+  });
+  res.json({ ok: true });
+});
+
+
 module.exports = router;
