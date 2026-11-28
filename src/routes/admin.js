@@ -292,4 +292,109 @@ router.post('/users/teachers', async (req, res) => {
   res.status(201).json({ ok: true, user });
 });
 
+
+const ROUTINE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function validateRoutine(body) {
+  const course_id = typeof body.course_id === 'string' ? body.course_id.trim() : '';
+  const batch = typeof body.batch === 'string' ? body.batch.trim() : '';
+  const semester_no = Number(body.semester_no);
+  const weekday = Number(body.weekday);
+  const start_time = typeof body.start_time === 'string' ? body.start_time : '';
+  const end_time = typeof body.end_time === 'string' ? body.end_time : '';
+  const room = typeof body.room === 'string' ? body.room.trim() : null;
+  const teacher_id = body.teacher_id == null || body.teacher_id === '' ? null : body.teacher_id;
+  if (!ROUTINE_UUID.test(course_id)) throw new ApiError(400, 'A valid course_id is required');
+  if (batch !== '2022-23') throw new ApiError(400, 'এই পর্যায়ে শুধু 2022-23 Batch-এর routine তৈরি করা যাবে');
+  if (!Number.isInteger(semester_no) || semester_no < 1 || semester_no > 8) throw new ApiError(400, 'semester_no must be between 1 and 8');
+  if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7) throw new ApiError(400, 'weekday must be between 1 and 7');
+  if (!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(start_time) || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(end_time) || start_time >= end_time) {
+    throw new ApiError(400, 'Valid start_time and end_time are required; end_time must be later');
+  }
+  if (teacher_id !== null && !ROUTINE_UUID.test(teacher_id)) throw new ApiError(400, 'Invalid teacher_id');
+  if (room && room.length > 80) throw new ApiError(400, 'room must be 80 characters or fewer');
+  return { course_id, batch, semester_no, weekday, start_time, end_time, room, teacher_id };
+}
+
+async function ensureRoutineReferences(db, routine) {
+  const course = await db.query(
+    "select id from courses where id=$1 and semester_no=$2 and department_id=(select id from departments where code='ICT')",
+    [routine.course_id, routine.semester_no]
+  );
+  if (!course.rows[0]) throw new ApiError(400, 'Course must belong to ICT and match the selected semester');
+  if (routine.teacher_id) {
+    const assigned = await db.query(
+      "select 1 from course_assignments where course_id=$1 and batch=$2 and teacher_id=$3 and role='course_teacher'",
+      [routine.course_id, routine.batch, routine.teacher_id]
+    );
+    if (!assigned.rows[0]) throw new ApiError(400, 'Selected teacher must be the assigned Course Teacher for this course and batch');
+  }
+}
+
+// Admin manages weekly routine entries for the approved ICT 2022-23 scope.
+router.get('/routine', async (req, res) => {
+  const batch = req.query.batch || '2022-23';
+  const semester = req.query.semester_no == null ? null : Number(req.query.semester_no);
+  if (batch !== '2022-23') throw new ApiError(400, 'Only the 2022-23 batch is currently supported');
+  if (semester !== null && (!Number.isInteger(semester) || semester < 1 || semester > 8)) throw new ApiError(400, 'semester_no must be between 1 and 8');
+  const { rows } = await pool.query(
+    `select r.id, r.course_id, c.code, c.title, r.batch, r.semester_no,
+            r.weekday, to_char(r.start_time, 'HH24:MI') as start_time,
+            to_char(r.end_time, 'HH24:MI') as end_time, r.room,
+            r.teacher_id, u.name as teacher_name
+       from class_routines r join courses c on c.id=r.course_id
+       left join users u on u.id=r.teacher_id
+      where r.batch=$1 and ($2::int is null or r.semester_no=$2)
+      order by r.semester_no, r.weekday, r.start_time`,
+    [batch, semester]
+  );
+  res.json({ routines: rows });
+});
+
+router.post('/routine', async (req, res) => {
+  const routine = validateRoutine(req.body || {});
+  await ensureRoutineReferences(pool, routine);
+  const created = await withTx(async (c) => {
+    const { rows } = await c.query(
+      `insert into class_routines
+        (course_id,batch,semester_no,weekday,start_time,end_time,room,teacher_id,created_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       returning id,course_id,batch,semester_no,weekday,start_time,end_time,room,teacher_id`,
+      [routine.course_id,routine.batch,routine.semester_no,routine.weekday,routine.start_time,routine.end_time,routine.room,routine.teacher_id,req.user.id]
+    );
+    await audit(c, req.user.id, 'routine.create', 'class_routine', rows[0].id, null, rows[0]);
+    return rows[0];
+  });
+  res.status(201).json({ ok: true, routine: created });
+});
+
+router.post('/routine/:id/update', async (req, res) => {
+  if (!ROUTINE_UUID.test(req.params.id)) throw new ApiError(400, 'Invalid routine ID');
+  const routine = validateRoutine(req.body || {});
+  await ensureRoutineReferences(pool, routine);
+  const updated = await withTx(async (c) => {
+    const previous = await c.query('select * from class_routines where id=$1 for update', [req.params.id]);
+    if (!previous.rows[0]) throw new ApiError(404, 'Routine entry not found');
+    const { rows } = await c.query(
+      `update class_routines set course_id=$2,batch=$3,semester_no=$4,weekday=$5,
+        start_time=$6,end_time=$7,room=$8,teacher_id=$9,updated_at=now()
+       where id=$1
+       returning id,course_id,batch,semester_no,weekday,start_time,end_time,room,teacher_id`,
+      [req.params.id,routine.course_id,routine.batch,routine.semester_no,routine.weekday,routine.start_time,routine.end_time,routine.room,routine.teacher_id]
+    );
+    await audit(c, req.user.id, 'routine.update', 'class_routine', req.params.id, previous.rows[0], rows[0]);
+    return rows[0];
+  });
+  res.json({ ok: true, routine: updated });
+});
+
+router.post('/routine/:id/delete', async (req, res) => {
+  if (!ROUTINE_UUID.test(req.params.id)) throw new ApiError(400, 'Invalid routine ID');
+  await withTx(async (c) => {
+    const previous = await c.query('delete from class_routines where id=$1 returning *', [req.params.id]);
+    if (!previous.rows[0]) throw new ApiError(404, 'Routine entry not found');
+    await audit(c, req.user.id, 'routine.delete', 'class_routine', req.params.id, previous.rows[0], null);
+  });
+  res.json({ ok: true });
+});
+
 module.exports = router;
