@@ -2,7 +2,7 @@
 const { pool } = require('./db');
 const { ApiError } = require('./errors');
 
-async function requireAuth(req, res, next) {
+async function requireAuth(req, res, next, options = {}) {
   const [scheme, token] = (req.headers.authorization || '').split(' ');
 
   if (scheme !== 'Bearer' || !token) {
@@ -45,7 +45,7 @@ async function requireAuth(req, res, next) {
 
   // Read the application profile and permissions from our database
   const { rows } = await pool.query(
-    `SELECT id, email, name, role, status, login_id
+    `SELECT id, email, name, role, status, login_id, must_change_password
      FROM public.users
      WHERE id = $1`,
     [authUser.id]
@@ -64,9 +64,13 @@ async function requireAuth(req, res, next) {
     name: user.name,
     role: user.role,
     status: user.status,
-    loginId: user.login_id
+    loginId: user.login_id,
+    mustChangePassword: user.must_change_password === true
   };
 
+  if (req.user.mustChangePassword && !options.allowPasswordChange) {
+    throw new ApiError(403, 'You must change your temporary password before using Campus Barta.');
+  }
   next();
 }
 
