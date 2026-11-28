@@ -397,4 +397,74 @@ router.post('/routine/:id/delete', async (req, res) => {
   res.json({ ok: true });
 });
 
+ 
+// Academic calendar management. Events may be university-wide or targeted to ICT / batch.
+const EVENT_TYPES = ['semester', 'holiday', 'exam', 'registration', 'result', 'club', 'general'];
+function validateEvent(body) {
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  const description = typeof body.description === 'string' ? body.description.trim() : null;
+  const event_type = body.event_type;
+  const starts_at = body.starts_at;
+  const ends_at = body.ends_at || null;
+  const batch = body.batch || null;
+  const section = body.section || null;
+  const department_id = body.department_id || null;
+  if (!title || title.length > 180) throw new ApiError(400, 'Event title is required (maximum 180 characters)');
+  if (!EVENT_TYPES.includes(event_type)) throw new ApiError(400, 'Invalid event_type');
+  if (!starts_at || Number.isNaN(Date.parse(starts_at))) throw new ApiError(400, 'A valid starts_at date is required');
+  if (ends_at && (Number.isNaN(Date.parse(ends_at)) || Date.parse(ends_at) < Date.parse(starts_at))) throw new ApiError(400, 'ends_at must be a valid date after starts_at');
+  if (batch !== null && batch !== '2022-23') throw new ApiError(400, 'Only 2022-23 batch targeting is currently supported');
+  if (section !== null && (typeof section !== 'string' || section.trim().length > 30)) throw new ApiError(400, 'Invalid section');
+  if (department_id !== null && !COURSE_UUID.test(department_id)) throw new ApiError(400, 'Invalid department_id');
+  return { title, description, event_type, starts_at, ends_at, batch, section, department_id };
+}
+router.get('/calendar', async (req, res) => {
+  const { rows } = await pool.query(
+    `select e.*, d.code as department_code
+       from academic_events e left join departments d on d.id=e.department_id
+      where (e.batch is null or e.batch='2022-23')
+      order by e.starts_at`);
+  res.json({ events: rows });
+});
+router.post('/calendar', async (req, res) => {
+  const event = validateEvent(req.body || {});
+  if (event.department_id) {
+    const d = await pool.query("select id from departments where id=$1 and code='ICT'", [event.department_id]);
+    if (!d.rows[0]) throw new ApiError(400, 'Only the ICT department is currently supported');
+  }
+  const created = await withTx(async (c) => {
+    const { rows } = await c.query(
+      `insert into academic_events (title,description,event_type,starts_at,ends_at,department_id,batch,section,created_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
+      [event.title,event.description,event.event_type,event.starts_at,event.ends_at,event.department_id,event.batch,event.section,req.user.id]);
+    await audit(c, req.user.id, 'calendar.create', 'academic_event', rows[0].id, null, rows[0]);
+    return rows[0];
+  });
+  res.status(201).json({ ok: true, event: created });
+});
+router.post('/calendar/:id/update', async (req, res) => {
+  if (!COURSE_UUID.test(req.params.id)) throw new ApiError(400, 'Invalid event ID');
+  const event = validateEvent(req.body || {});
+  const updated = await withTx(async (c) => {
+    const previous = await c.query('select * from academic_events where id=$1 for update', [req.params.id]);
+    if (!previous.rows[0]) throw new ApiError(404, 'Event not found');
+    const { rows } = await c.query(
+      `update academic_events set title=$2,description=$3,event_type=$4,starts_at=$5,ends_at=$6,
+       department_id=$7,batch=$8,section=$9,updated_at=now() where id=$1 returning *`,
+      [req.params.id,event.title,event.description,event.event_type,event.starts_at,event.ends_at,event.department_id,event.batch,event.section]);
+    await audit(c, req.user.id, 'calendar.update', 'academic_event', req.params.id, previous.rows[0], rows[0]);
+    return rows[0];
+  });
+  res.json({ ok: true, event: updated });
+});
+router.post('/calendar/:id/delete', async (req, res) => {
+  if (!COURSE_UUID.test(req.params.id)) throw new ApiError(400, 'Invalid event ID');
+  await withTx(async (c) => {
+    const previous = await c.query('delete from academic_events where id=$1 returning *', [req.params.id]);
+    if (!previous.rows[0]) throw new ApiError(404, 'Event not found');
+    await audit(c, req.user.id, 'calendar.delete', 'academic_event', req.params.id, previous.rows[0], null);
+  });
+  res.json({ ok: true });
+});
+
 module.exports = router;
