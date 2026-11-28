@@ -315,6 +315,38 @@ function validateRoutine(body) {
   return { course_id, batch, semester_no, weekday, start_time, end_time, room, teacher_id };
 }
 
+async function ensureNoRoutineConflict(db, routine, ignoreId = null) {
+  // Serialize routine writes for the same weekday to avoid concurrent double-booking.
+  await db.query('select pg_advisory_xact_lock($1, $2)', [202223, routine.weekday]);
+  const { rows } = await db.query(
+    `select r.id, r.batch, r.semester_no, r.weekday, r.start_time, r.end_time,
+            r.room, r.teacher_id, c.code as course_code
+       from class_routines r
+       join courses c on c.id=r.course_id
+      where r.weekday=$1
+        and r.start_time < $2::time
+        and r.end_time > $3::time
+        and ($4::uuid is null or r.id <> $4::uuid)
+        and (
+          (r.batch=$5 and r.semester_no=$6)
+          or ($7::uuid is not null and r.teacher_id=$7::uuid)
+          or ($8::text is not null and lower(trim(r.room))=lower(trim($8::text)))
+        )
+      limit 1`,
+    [routine.weekday, routine.end_time, routine.start_time, ignoreId,
+      routine.batch, routine.semester_no, routine.teacher_id, routine.room]
+  );
+  if (!rows[0]) return;
+  const conflict = rows[0];
+  if (conflict.batch === routine.batch && conflict.semester_no === routine.semester_no) {
+    throw new ApiError(409, `Student timetable conflict: ${conflict.course_code} already occupies this time for Batch ${conflict.batch}, Semester ${conflict.semester_no}`);
+  }
+  if (routine.teacher_id && conflict.teacher_id === routine.teacher_id) {
+    throw new ApiError(409, `Teacher timetable conflict: the selected teacher is already assigned to ${conflict.course_code} at this time`);
+  }
+  throw new ApiError(409, `Room conflict: ${conflict.room} is already booked for ${conflict.course_code} at this time`);
+}
+
 async function ensureRoutineReferences(db, routine) {
   const course = await db.query(
     "select id from courses where id=$1 and semester_no=$2 and department_id=(select id from departments where code='ICT')",
@@ -354,6 +386,7 @@ router.post('/routine', async (req, res) => {
   const routine = validateRoutine(req.body || {});
   await ensureRoutineReferences(pool, routine);
   const created = await withTx(async (c) => {
+    await ensureNoRoutineConflict(c, routine);
     const { rows } = await c.query(
       `insert into class_routines
         (course_id,batch,semester_no,weekday,start_time,end_time,room,teacher_id,created_by)
@@ -374,6 +407,7 @@ router.post('/routine/:id/update', async (req, res) => {
   const updated = await withTx(async (c) => {
     const previous = await c.query('select * from class_routines where id=$1 for update', [req.params.id]);
     if (!previous.rows[0]) throw new ApiError(404, 'Routine entry not found');
+    await ensureNoRoutineConflict(c, routine, req.params.id);
     const { rows } = await c.query(
       `update class_routines set course_id=$2,batch=$3,semester_no=$4,weekday=$5,
         start_time=$6,end_time=$7,room=$8,teacher_id=$9,updated_at=now()
