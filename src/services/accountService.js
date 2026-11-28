@@ -161,8 +161,8 @@ async function createAccount(body, role, actorId) {
       await c.query(
         `INSERT INTO public.users
           (id, login_id, email, name, role, status, department_id,
-           batch, section, current_semester)
-         VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8, $9)`,
+           batch, section, current_semester, must_change_password)
+         VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8, $9, $10)`,
         [
           authUser.id,
           common.login_id,
@@ -172,7 +172,8 @@ async function createAccount(body, role, actorId) {
           common.department_id,
           role === 'student' ? extra.batch : null,
           role === 'student' ? extra.section : null,
-          role === 'student' ? extra.current_semester : null
+          role === 'student' ? extra.current_semester : null,
+          role === 'student'
         ]
       );
 
