@@ -10,6 +10,24 @@ const S = require('../sheets');
 
 const LOCKED_MSG = 'These marks are locked. A correction must be authorised by the administrator.';
 
+
+router.get('/routine', async (req, res) => {
+  const { rows } = await pool.query(
+    `select r.id, c.code, c.title, r.batch, r.semester_no, r.weekday,
+            to_char(r.start_time, 'HH24:MI') as start_time,
+            to_char(r.end_time, 'HH24:MI') as end_time, r.room,
+            u.name as teacher_name
+       from course_assignments a
+       join class_routines r on r.course_id=a.course_id and r.batch=a.batch
+       join courses c on c.id=r.course_id
+       left join users u on u.id=r.teacher_id
+      where a.teacher_id=$1 and a.role='course_teacher'
+      order by r.weekday, r.start_time`,
+    [req.user.id]
+  );
+  res.json({ routines: rows });
+});
+
 router.get('/mine', async (req, res) => {
   const { rows } = await pool.query(
     `select s.id, s.batch, s.status, s.teacher_status, s.examiner_status, c.code, c.title, c.credit, a.role,
