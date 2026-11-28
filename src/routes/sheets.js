@@ -57,6 +57,26 @@ router.get('/calendar', async (req, res) => {
   res.json({ events: rows });
 });
 
+
+router.get('/routine-changes', async (req, res) => {
+  const { rows } = await pool.query(
+    `select ch.id, ch.class_date, ch.change_type, ch.new_start_time, ch.new_end_time,
+            ch.new_room, ch.message, r.semester_no, r.weekday,
+            to_char(r.start_time, 'HH24:MI') as start_time,
+            to_char(r.end_time, 'HH24:MI') as end_time, r.room as original_room,
+            c.code, c.title
+       from course_assignments a
+       join class_routines r on r.course_id=a.course_id and r.batch=a.batch
+       join class_routine_changes ch on ch.routine_id=r.id
+       join courses c on c.id=r.course_id
+      where a.teacher_id=$1 and a.role='course_teacher'
+        and ch.class_date >= current_date
+      order by ch.class_date, r.start_time`,
+    [req.user.id]);
+  res.json({ changes: rows });
+});
+
+
 router.get('/:id', async (req, res) => {
   const sheet = await S.getSheet(pool, req.params.id);
   const assignment = await S.assignedAssignment(pool, sheet, req.user.id);
