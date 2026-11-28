@@ -156,11 +156,84 @@ router.get('/courses', async (req, res) => {
   if (typeof departmentId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(departmentId)) {
     throw new ApiError(400, 'A valid department_id is required');
   }
+  const semester = req.query.semester_no == null ? null : Number(req.query.semester_no);
+  if (semester !== null && (!Number.isInteger(semester) || semester < 1 || semester > 8)) {
+    throw new ApiError(400, 'semester_no must be between 1 and 8');
+  }
+  const includeInactive = req.query.include_inactive === 'true';
   const { rows } = await pool.query(
-    'select id, code, title, semester_no from courses where department_id=$1 order by semester_no, code',
-    [departmentId]
+    `select id, code, title, course_type, credit, semester_no, is_active
+       from courses
+      where department_id=$1 and ($2::int is null or semester_no=$2)
+        and ($3::boolean or is_active=true)
+      order by semester_no, code`,
+    [departmentId, semester, includeInactive]
   );
   res.json({ courses: rows });
+});
+
+const COURSE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function validateCourse(body) {
+  const department_id = typeof body.department_id === 'string' ? body.department_id.trim() : '';
+  const code = typeof body.code === 'string' ? body.code.trim().toUpperCase() : '';
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  const course_type = body.course_type;
+  const credit = Number(body.credit);
+  const semester_no = Number(body.semester_no);
+  if (!COURSE_UUID.test(department_id)) throw new ApiError(400, 'A valid department_id is required');
+  if (!code || code.length > 30) throw new ApiError(400, 'Course code is required (maximum 30 characters)');
+  if (!title || title.length > 200) throw new ApiError(400, 'Course title is required (maximum 200 characters)');
+  if (!['theory', 'sessional'].includes(course_type)) throw new ApiError(400, 'course_type must be theory or sessional');
+  if (!Number.isFinite(credit) || credit <= 0 || credit > 10) throw new ApiError(400, 'credit must be greater than 0 and at most 10');
+  if (!Number.isInteger(semester_no) || semester_no < 1 || semester_no > 8) throw new ApiError(400, 'semester_no must be between 1 and 8');
+  return { department_id, code, title, course_type, credit, semester_no };
+}
+
+router.post('/courses', async (req, res) => {
+  const course = validateCourse(req.body || {});
+  const created = await withTx(async (c) => {
+    const { rows } = await c.query(
+      `insert into courses (department_id, code, title, course_type, credit, semester_no)
+       values ($1,$2,$3,$4,$5,$6)
+       returning id, department_id, code, title, course_type, credit, semester_no, is_active`,
+      [course.department_id, course.code, course.title, course.course_type, course.credit, course.semester_no]
+    );
+    await audit(c, req.user.id, 'course.create', 'course', rows[0].id, null, rows[0]);
+    return rows[0];
+  });
+  res.status(201).json({ ok: true, course: created });
+});
+
+router.post('/courses/:id/update', async (req, res) => {
+  if (!COURSE_UUID.test(req.params.id)) throw new ApiError(400, 'Invalid course ID');
+  const course = validateCourse(req.body || {});
+  const updated = await withTx(async (c) => {
+    const previous = await c.query('select * from courses where id=$1 for update', [req.params.id]);
+    if (!previous.rows[0]) throw new ApiError(404, 'Course not found');
+    const { rows } = await c.query(
+      `update courses set department_id=$2, code=$3, title=$4, course_type=$5, credit=$6, semester_no=$7
+        where id=$1
+        returning id, department_id, code, title, course_type, credit, semester_no, is_active`,
+      [req.params.id, course.department_id, course.code, course.title, course.course_type, course.credit, course.semester_no]
+    );
+    await audit(c, req.user.id, 'course.update', 'course', req.params.id, previous.rows[0], rows[0]);
+    return rows[0];
+  });
+  res.json({ ok: true, course: updated });
+});
+
+router.post('/courses/:id/deactivate', async (req, res) => {
+  if (!COURSE_UUID.test(req.params.id)) throw new ApiError(400, 'Invalid course ID');
+  const changed = await withTx(async (c) => {
+    const previous = await c.query('select * from courses where id=$1 for update', [req.params.id]);
+    if (!previous.rows[0]) throw new ApiError(404, 'Course not found');
+    const { rows } = await c.query(
+      'update courses set is_active=false where id=$1 returning id, code, is_active', [req.params.id]
+    );
+    await audit(c, req.user.id, 'course.deactivate', 'course', req.params.id, previous.rows[0], rows[0]);
+    return rows[0];
+  });
+  res.json({ ok: true, course: changed });
 });
 
 // Enroll a student in selected courses. Only an administrator can change enrollment.
@@ -176,7 +249,7 @@ router.post('/users/:id/enrollments', async (req, res) => {
   if (!student.rows[0]) throw new ApiError(404, 'Active student not found');
   if (courseIds.length) {
     const courses = await pool.query(
-      'select id from courses where id = any($1::uuid[]) and department_id=$2',
+      'select id from courses where id = any($1::uuid[]) and department_id=$2 and is_active=true',
       [courseIds, student.rows[0].department_id]
     );
     if (courses.rows.length !== courseIds.length) throw new ApiError(400, 'One or more courses do not belong to the student department');
