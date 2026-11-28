@@ -307,7 +307,7 @@ function validateRoutine(body) {
   if (batch !== '2022-23') throw new ApiError(400, 'এই পর্যায়ে শুধু 2022-23 Batch-এর routine তৈরি করা যাবে');
   if (!Number.isInteger(semester_no) || semester_no < 1 || semester_no > 8) throw new ApiError(400, 'semester_no must be between 1 and 8');
   if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7) throw new ApiError(400, 'weekday must be between 1 and 7');
-  if (!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(start_time) || !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(end_time) || start_time >= end_time) {
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(start_time) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(end_time) || start_time >= end_time) {
     throw new ApiError(400, 'Valid start_time and end_time are required; end_time must be later');
   }
   if (teacher_id !== null && !ROUTINE_UUID.test(teacher_id)) throw new ApiError(400, 'Invalid teacher_id');
@@ -516,15 +516,15 @@ function validateRoutineChange(body) {
   const new_end_time = body.new_end_time || null;
   const new_room = typeof body.new_room === 'string' ? body.new_room.trim() : null;
   if (!ROUTINE_UUID.test(routine_id)) throw new ApiError(400, 'A valid routine_id is required');
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(class_date) || Number.isNaN(Date.parse(class_date))) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(class_date) || Number.isNaN(Date.parse(class_date))) {
     throw new ApiError(400, 'class_date must use YYYY-MM-DD');
   }
   if (!ROUTINE_CHANGE_TYPES.includes(change_type)) throw new ApiError(400, 'Invalid change_type');
   if (!message || message.length > 500) throw new ApiError(400, 'A message is required (maximum 500 characters)');
   if (change_type === 'rescheduled') {
     if (typeof new_start_time !== 'string' || typeof new_end_time !== 'string' ||
-        !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(new_start_time) ||
-        !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(new_end_time) || new_start_time >= new_end_time) {
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(new_start_time) ||
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(new_end_time) || new_start_time >= new_end_time) {
       throw new ApiError(400, 'A valid new_start_time and new_end_time are required for rescheduling');
     }
   } else if (new_start_time || new_end_time) {
