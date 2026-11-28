@@ -516,7 +516,8 @@ function validateRoutineChange(body) {
   const new_end_time = body.new_end_time || null;
   const new_room = typeof body.new_room === 'string' ? body.new_room.trim() : null;
   if (!ROUTINE_UUID.test(routine_id)) throw new ApiError(400, 'A valid routine_id is required');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(class_date) || Number.isNaN(Date.parse(class_date))) {
+  const parsedDate = new Date(`${class_date}T00:00:00.000Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(class_date) || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== class_date) {
     throw new ApiError(400, 'class_date must use YYYY-MM-DD');
   }
   if (!ROUTINE_CHANGE_TYPES.includes(change_type)) throw new ApiError(400, 'Invalid change_type');
