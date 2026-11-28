@@ -49,7 +49,8 @@ admin.post('/notices',async(req,res)=>{
 admin.post('/notices/:id/pin',async(req,res)=>{if(!UUID.test(req.params.id)||typeof req.body?.pinned!=='boolean')throw new ApiError(400,'Invalid pin request');const {rows}=await pool.query('update official_notices set pinned=$2,updated_at=now() where id=$1 returning *',[req.params.id,req.body.pinned]);if(!rows[0])throw new ApiError(404,'Notice not found');await audit(pool,req.user.id,'notice.pin','official_notice',req.params.id,null,rows[0]);res.json({ok:true});});
 admin.post('/users/:id/assign-cr',async(req,res)=>{
  if(!UUID.test(req.params.id)||req.body?.batch!=='2022-23'||typeof req.body?.section!=='string'||!req.body.section.trim())throw new ApiError(400,'Invalid CR assignment');
- const u=await pool.query("select id,department_id from users where id=$1 and role='student' and status='active'",[req.params.id]);if(!u.rows[0])throw new ApiError(404,'Active student not found');
+ const u=await pool.query("select id,department_id,batch,section from users where id=$1 and role='student' and status='active'",[req.params.id]);if(!u.rows[0])throw new ApiError(404,'Active student not found');
+ if(u.rows[0].batch!=='2022-23'||u.rows[0].batch!==req.body.batch||u.rows[0].section!==req.body.section.trim())throw new ApiError(400,'CR must be assigned to the student\'s own batch and section');
  await pool.query("insert into special_user_roles(user_id,role,department_id,batch,section,assigned_by) values($1,'cr',$2,'2022-23',$3,$4) on conflict do nothing",[req.params.id,u.rows[0].department_id,req.body.section.trim(),req.user.id]);
  await audit(pool,req.user.id,'role.cr.assign','special_user_role',req.params.id,null,{batch:'2022-23',section:req.body.section.trim()});res.json({ok:true});
 });
