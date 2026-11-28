@@ -138,6 +138,17 @@ router.get('/departments', async (req, res) => {
   res.json({ departments: rows });
 });
 
+router.get('/users/teachers', async (req, res) => {
+  const { rows } = await pool.query(
+    `select id, login_id, name, email
+       from users
+      where role='teacher' and status='active'
+        and department_id=(select id from departments where code='ICT')
+      order by name, login_id`
+  );
+  res.json({ teachers: rows });
+});
+
 router.get('/users/students', async (req, res) => {
   const batch = req.query.batch;
   if (batch !== '2022-23') {
