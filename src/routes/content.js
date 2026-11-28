@@ -111,4 +111,12 @@ admin.get('/users/students-for-cr',async(req,res)=>{
  const {rows}=await pool.query("select u.id,u.login_id,u.name,u.email,u.batch,u.section,exists(select 1 from special_user_roles r where r.user_id=u.id and r.role='cr' and r.batch=u.batch and r.section=u.section) as is_cr from users u where u.role='student' and u.status='active' and u.batch='2022-23' order by u.login_id");
  res.json({students:rows});
 });
+\n
+teacher.get('/resources',async(req,res)=>{
+ const {rows}=await pool.query(`select r.id,r.title,r.description,r.resource_type,r.academic_year,r.exam_type,r.file_url,r.reference_url,r.file_name,r.created_at,c.code as course_code,u.name as uploader_name
+ from study_resources r left join courses c on c.id=r.course_id left join users u on u.id=r.uploader_id
+ where r.status='approved' and r.department_id=(select department_id from users where id=$1)
+ and (r.course_id is null or exists(select 1 from course_assignments a where a.teacher_id=$1 and a.course_id=r.course_id and a.role='course_teacher'))
+ order by r.created_at desc limit 200`,[req.user.id]);res.json({resources:rows});
+});
 \nmodule.exports={admin,student,teacher};
