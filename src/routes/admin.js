@@ -445,6 +445,10 @@ router.post('/calendar', async (req, res) => {
 router.post('/calendar/:id/update', async (req, res) => {
   if (!COURSE_UUID.test(req.params.id)) throw new ApiError(400, 'Invalid event ID');
   const event = validateEvent(req.body || {});
+  if (event.department_id) {
+    const d = await pool.query("select id from departments where id=$1 and code='ICT'", [event.department_id]);
+    if (!d.rows[0]) throw new ApiError(400, 'Only the ICT department is currently supported');
+  }
   const updated = await withTx(async (c) => {
     const previous = await c.query('select * from academic_events where id=$1 for update', [req.params.id]);
     if (!previous.rows[0]) throw new ApiError(404, 'Event not found');
