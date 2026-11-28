@@ -3,6 +3,7 @@
 const router = require('express').Router();
 const { pool, withTx } = require('../db');
 const { ApiError } = require('../errors');
+const { audit } = require('../audit');
 const { loadStudentView } = require('../studentView');
 const { attendanceResult } = require('../calc');
 const S = require('../sheets');
