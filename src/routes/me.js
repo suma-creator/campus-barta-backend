@@ -115,4 +115,18 @@ router.get('/marksheet/:semester', async (req, res) => {
   renderMarksheet(res, { student, semester, serial });
 });
 
+router.get('/calendar', async (req, res) => {
+  const { rows } = await pool.query(
+    `select e.id,e.title,e.description,e.event_type,e.starts_at,e.ends_at,
+            d.code as department_code,e.batch,e.section
+       from academic_events e
+       join users u on u.id=$1
+       left join departments d on d.id=e.department_id
+      where (e.department_id is null or e.department_id=u.department_id)
+        and (e.batch is null or e.batch=u.batch)
+        and (e.section is null or e.section=u.section)
+      order by e.starts_at`, [req.user.id]);
+  res.json({ events: rows });
+});
+
 module.exports = router;
