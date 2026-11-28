@@ -82,6 +82,29 @@ router.get('/routine', async (req, res) => {
   res.json({ routines: rows });
 });
 
+
+router.get('/routine-changes', async (req, res) => {
+  const { rows } = await pool.query(
+    `select ch.id, ch.class_date, ch.change_type, ch.new_start_time, ch.new_end_time,
+            ch.new_room, ch.message, r.semester_no, r.weekday,
+            to_char(r.start_time, 'HH24:MI') as start_time,
+            to_char(r.end_time, 'HH24:MI') as end_time, r.room as original_room,
+            c.code, c.title, u.name as teacher_name
+       from users student
+       join enrollments e on e.student_id=student.id
+       join class_routines r on r.course_id=e.course_id and r.batch=student.batch
+       join class_routine_changes ch on ch.routine_id=r.id
+       join courses c on c.id=r.course_id
+       left join users u on u.id=r.teacher_id
+      where student.id=$1
+        and (student.current_semester is null or r.semester_no=student.current_semester)
+        and ch.class_date >= current_date
+      order by ch.class_date, r.start_time`,
+    [req.user.id]);
+  res.json({ changes: rows });
+});
+
+
 router.get('/results', async (req, res) => {
   res.json(await loadStudentView(pool, req.user.id));
 });
