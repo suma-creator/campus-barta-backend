@@ -42,6 +42,13 @@ app.use(
   require('./routes/me')
 );
 
+
+// Proposal content modules (curriculum, resources, notices, CR announcements).
+const contentRoutes = require('./routes/content');
+app.use('/api/admin', requireAuth, requireRole('admin'), contentRoutes.admin);
+app.use('/api/me', requireAuth, requireRole('student'), contentRoutes.student);
+app.use('/api/sheets', requireAuth, requireRole('teacher'), contentRoutes.teacher);
+
 // Not found
 app.use((req, res) => {
   res.status(404).json({ error: 'Not found' });
