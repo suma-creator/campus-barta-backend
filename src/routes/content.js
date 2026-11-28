@@ -99,4 +99,16 @@ student.post('/class-announcements',async(req,res)=>{
  await audit(pool,req.user.id,'class.announcement.create','class_announcement',rows[0].id,null,rows[0]);res.status(201).json({ok:true,announcement:rows[0]});
 });
 student.post('/class-announcements/:id/report',async(req,res)=>{const reason=typeof req.body?.reason==='string'?req.body.reason.trim():'';if(!UUID.test(req.params.id)||reason.length<5||reason.length>500)throw new ApiError(400,'Invalid report');await pool.query("insert into class_announcement_reports(announcement_id,reporter_id,reason) select id,$2,$3 from class_announcements where id=$1 and status='published' on conflict do nothing",[req.params.id,req.user.id,reason]);res.status(201).json({ok:true});});
-module.exports={admin,student,teacher};
+
+student.post('/class-announcements/:id/remove',async(req,res)=>{
+ if(!UUID.test(req.params.id))throw new ApiError(400,'Invalid announcement ID');
+ const {rows}=await pool.query("update class_announcements set status='removed',updated_at=now() where id=$1 and author_id=$2 and status='published' returning *",[req.params.id,req.user.id]);
+ if(!rows[0])throw new ApiError(404,'Your active announcement was not found');
+ await audit(pool,req.user.id,'class.announcement.remove','class_announcement',req.params.id,rows[0],{status:'removed'});
+ res.json({ok:true});
+});
+admin.get('/users/students-for-cr',async(req,res)=>{
+ const {rows}=await pool.query("select u.id,u.login_id,u.name,u.email,u.batch,u.section,exists(select 1 from special_user_roles r where r.user_id=u.id and r.role='cr' and r.batch=u.batch and r.section=u.section) as is_cr from users u where u.role='student' and u.status='active' and u.batch='2022-23' order by u.login_id");
+ res.json({students:rows});
+});
+\nmodule.exports={admin,student,teacher};
