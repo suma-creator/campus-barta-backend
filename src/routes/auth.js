@@ -160,7 +160,8 @@ router.get('/me', (req, res, next) => requireAuth(req, res, next, { allowPasswor
       batch: user.batch,
       section: user.section,
       currentSemester: user.current_semester,
-      preferredLanguage: user.preferred_language
+      preferredLanguage: user.preferred_language,
+      mustChangePassword: user.must_change_password === true
     }
   });
 });
