@@ -130,6 +130,66 @@ router.post('/sheets/:id/correction', async (req, res) => {
   res.json({ ok: true });
 });
 
+// Read-only setup data for the Admin account-creation form.
+router.get('/departments', async (req, res) => {
+  const { rows } = await pool.query('select id, code, name from departments order by code');
+  res.json({ departments: rows });
+});
+
+router.get('/users/students', async (req, res) => {
+  const batch = req.query.batch;
+  if (typeof batch !== 'string' || !batch.trim() || batch.trim().length > 30) {
+    throw new ApiError(400, 'A valid batch is required');
+  }
+  const { rows } = await pool.query(
+    `select id, login_id, name, email, batch
+       from users
+      where role='student' and status='active' and batch=$1
+      order by login_id`,
+    [batch.trim()]
+  );
+  res.json({ students: rows });
+});
+
+router.get('/courses', async (req, res) => {
+  const departmentId = req.query.department_id;
+  if (typeof departmentId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(departmentId)) {
+    throw new ApiError(400, 'A valid department_id is required');
+  }
+  const { rows } = await pool.query(
+    'select id, code, title, semester_no from courses where department_id=$1 order by semester_no, code',
+    [departmentId]
+  );
+  res.json({ courses: rows });
+});
+
+// Enroll a student in selected courses. Only an administrator can change enrollment.
+router.post('/users/:id/enrollments', async (req, res) => {
+  const studentId = req.params.id;
+  const courseIds = req.body && req.body.course_ids;
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!uuid.test(studentId)) throw new ApiError(400, 'Invalid student ID');
+  if (!Array.isArray(courseIds) || courseIds.some((id) => typeof id !== 'string' || !uuid.test(id)) || new Set(courseIds).size !== courseIds.length) {
+    throw new ApiError(400, 'course_ids must be an array of unique course UUIDs');
+  }
+  const student = await pool.query("select id, department_id from users where id=$1 and role='student' and status='active'", [studentId]);
+  if (!student.rows[0]) throw new ApiError(404, 'Active student not found');
+  if (courseIds.length) {
+    const courses = await pool.query(
+      'select id from courses where id = any($1::uuid[]) and department_id=$2',
+      [courseIds, student.rows[0].department_id]
+    );
+    if (courses.rows.length !== courseIds.length) throw new ApiError(400, 'One or more courses do not belong to the student department');
+    await withTx(async (c) => {
+      for (const courseId of courseIds) {
+        await c.query('insert into enrollments (student_id, course_id) values ($1,$2) on conflict do nothing', [studentId, courseId]);
+      }
+      await audit(c, req.user.id, 'student.enrollments.update', 'user', studentId, null, { course_ids: courseIds });
+    });
+  }
+  res.json({ ok: true, enrolled_courses: courseIds.length });
+});
+
 // Create a student account
 router.post('/users/students', async (req, res) => {
   const user = await createAccount(req.body || {}, 'student', req.user.id);
