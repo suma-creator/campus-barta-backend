@@ -136,6 +136,21 @@ router.get('/departments', async (req, res) => {
   res.json({ departments: rows });
 });
 
+router.get('/users/students', async (req, res) => {
+  const batch = req.query.batch;
+  if (typeof batch !== 'string' || !batch.trim() || batch.trim().length > 30) {
+    throw new ApiError(400, 'A valid batch is required');
+  }
+  const { rows } = await pool.query(
+    `select id, login_id, name, email, batch
+       from users
+      where role='student' and status='active' and batch=$1
+      order by login_id`,
+    [batch.trim()]
+  );
+  res.json({ students: rows });
+});
+
 router.get('/courses', async (req, res) => {
   const departmentId = req.query.department_id;
   if (typeof departmentId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(departmentId)) {
