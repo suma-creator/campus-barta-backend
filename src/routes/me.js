@@ -47,6 +47,21 @@ router.get('/attendance', async (req, res) => {
   res.json({ attendance });
 });
 
+// Read-only enrolled course list for the authenticated student.
+router.get('/courses', async (req, res) => {
+  const { rows } = await pool.query(
+    `select c.id, c.code, c.title, c.course_type, c.credit, c.semester_no
+       from enrollments e
+       join courses c on c.id = e.course_id
+       join users u on u.id = e.student_id
+      where e.student_id = $1
+        and c.department_id = u.department_id
+      order by c.semester_no, c.code`,
+    [req.user.id]
+  );
+  res.json({ courses: rows });
+});
+
 router.get('/results', async (req, res) => {
   res.json(await loadStudentView(pool, req.user.id));
 });
