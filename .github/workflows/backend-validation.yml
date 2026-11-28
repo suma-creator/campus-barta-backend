@@ -2,7 +2,7 @@ name: Backend validation
 
 on:
   pull_request:
-    branches: [feature/role-based-academic-modules]
+    branches: [feature/2022-23-batch-scope]
   push:
     branches: [feature/role-based-academic-modules]
   workflow_dispatch:
