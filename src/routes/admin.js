@@ -10,6 +10,14 @@ const { computeSheetResults, publishSheet } = require('../publish');
 const S = require('../sheets');
 
 
+// Admin can select a department when creating an account.
+router.get('/departments', async (req, res) => {
+  const { rows } = await pool.query(
+    'select id, code, name from departments order by name'
+  );
+  res.json({ departments: rows });
+});
+
 // Admin assigns the Course Teacher's final part; the Examiner receives the opposite part.
 router.get('/assignments', async (req, res) => {
   const { rows } = await pool.query(
