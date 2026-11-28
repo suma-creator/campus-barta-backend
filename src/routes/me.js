@@ -62,6 +62,26 @@ router.get('/courses', async (req, res) => {
   res.json({ courses: rows });
 });
 
+
+router.get('/routine', async (req, res) => {
+  const { rows } = await pool.query(
+    `select r.id, c.code, c.title, r.batch, r.semester_no, r.weekday,
+            to_char(r.start_time, 'HH24:MI') as start_time,
+            to_char(r.end_time, 'HH24:MI') as end_time, r.room,
+            u.name as teacher_name
+       from users student
+       join enrollments e on e.student_id=student.id
+       join courses c on c.id=e.course_id
+       join class_routines r on r.course_id=c.id and r.batch=student.batch
+       left join users u on u.id=r.teacher_id
+      where student.id=$1
+        and (student.current_semester is null or r.semester_no=student.current_semester)
+      order by r.weekday, r.start_time`,
+    [req.user.id]
+  );
+  res.json({ routines: rows });
+});
+
 router.get('/results', async (req, res) => {
   res.json(await loadStudentView(pool, req.user.id));
 });
