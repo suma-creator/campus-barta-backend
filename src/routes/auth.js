@@ -6,17 +6,18 @@ const { pool } = require('../db');
 const { requireAuth } = require('../auth');
 const { ApiError } = require('../errors');
 
-// Admin, Teacher and Student Login
+// Admin, Teacher and Student Login using university Login ID or email.
 router.post('/login', async (req, res) => {
-  const { email, password } = req.body || {};
+  const identifier = req.body?.identifier ?? req.body?.email;
+  const password = req.body?.password;
 
   if (
-    typeof email !== 'string' ||
+    typeof identifier !== 'string' ||
     typeof password !== 'string' ||
-    !email.trim() ||
+    !identifier.trim() ||
     !password
   ) {
-    throw new ApiError(400, 'Email and password are required');
+    throw new ApiError(400, 'Login ID/email and password are required');
   }
 
   const supabaseUrl = process.env.SUPABASE_URL;
@@ -26,8 +27,25 @@ router.post('/login', async (req, res) => {
     throw new ApiError(500, 'Authentication configuration is missing');
   }
 
+  // Resolve a university Login ID to its registered email without exposing
+  // whether an account exists through different authentication errors.
+  const { rows } = await pool.query(
+    `SELECT id, login_id, name, email, role, status,
+            department_id, batch, section, current_semester,
+            preferred_language, must_change_password
+     FROM public.users
+     WHERE lower(email) = lower($1) OR lower(login_id) = lower($1)
+     LIMIT 1`,
+    [identifier.trim()]
+  );
+
+  const user = rows[0];
+  if (!user || user.status !== 'active') {
+    throw new ApiError(401, 'Invalid Login ID/email or password');
+  }
+
   const response = await fetch(
-    `${supabaseUrl.replace(/\/$/, '')}/auth/v1/token?grant_type=password`,
+    `${supabaseUrl.replace(/\\/+$/, '')}/auth/v1/token?grant_type=password`,
     {
       method: 'POST',
       headers: {
@@ -35,7 +53,7 @@ router.post('/login', async (req, res) => {
         apikey: anonKey
       },
       body: JSON.stringify({
-        email: email.trim(),
+        email: user.email,
         password
       })
     }
@@ -43,27 +61,8 @@ router.post('/login', async (req, res) => {
 
   const authData = await response.json();
 
-  if (!response.ok) {
-    throw new ApiError(401, 'Invalid email or password');
-  }
-
-  const { rows } = await pool.query(
-    `SELECT id, login_id, name, email, role, status,
-            department_id, batch, section, current_semester,
-            preferred_language, must_change_password
-     FROM public.users
-     WHERE id = $1`,
-    [authData.user.id]
-  );
-
-  const user = rows[0];
-
-  if (!user) {
-    throw new ApiError(403, 'User profile not found');
-  }
-
-  if (user.status !== 'active') {
-    throw new ApiError(403, 'Account is not active');
+  if (!response.ok || authData.user?.id !== user.id) {
+    throw new ApiError(401, 'Invalid Login ID/email or password');
   }
 
   res.json({
