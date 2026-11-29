@@ -165,7 +165,7 @@ async function createAccount(body, role, actorId) {
   } catch (error) {
     // Never leave an account that cannot complete its invitation.
     try {
-      await pool.query(\`UPDATE public.users SET status = 'disabled' WHERE id = $1\`, [authUser.id]);
+      await pool.query(`UPDATE public.users SET status = 'disabled' WHERE id = $1`, [authUser.id]);
       await pool.query('UPDATE account_setup_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL', [authUser.id]);
     } catch (cleanupError) {
       console.error('Invitation database cleanup failed:', cleanupError.message);
