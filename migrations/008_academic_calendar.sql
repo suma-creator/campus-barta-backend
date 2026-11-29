@@ -17,3 +17,7 @@ CREATE TABLE academic_events (
 );
 CREATE INDEX academic_events_target_dates_idx
   ON academic_events (starts_at, department_id, batch);
+
+-- These tables are accessed through the trusted backend API only.
+ALTER TABLE academic_events ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE academic_events FROM PUBLIC, anon, authenticated;
