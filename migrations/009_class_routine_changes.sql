@@ -24,3 +24,7 @@ CREATE TABLE class_routine_changes (
 
 CREATE INDEX class_routine_changes_date_idx
   ON class_routine_changes (class_date, change_type);
+
+-- These tables are accessed through the trusted backend API only.
+ALTER TABLE class_routine_changes ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE class_routine_changes FROM PUBLIC, anon, authenticated;
