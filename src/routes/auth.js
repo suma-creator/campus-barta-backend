@@ -1,11 +1,7 @@
 const express = require('express');
 const router = express.Router();
 
-function escapeHtml(value) {
-  return String(value ?? '').replace(/[&<>"']/g, (char) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-  })[char]);
-}
+const { escapeHtml } = require('../services/passwordLinkUtils');
 
 const { pool } = require('../db');
 const { requireAuth } = require('../auth');
