@@ -45,7 +45,7 @@ router.post('/login', async (req, res) => {
   }
 
   const response = await fetch(
-    `${supabaseUrl.replace(/\\/+$/, '')}/auth/v1/token?grant_type=password`,
+    `${supabaseUrl.replace(/\/+$/, '')}/auth/v1/token?grant_type=password`,
     {
       method: 'POST',
       headers: {
