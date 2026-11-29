@@ -101,7 +101,7 @@ router.post('/forgot-password', async (req, res) => {
 
   res.json({
     ok: true,
-    message: 'If an active account exists with this email, a password reset link has been sent.'
+    message: 'If an account exists with this email, a password link has been sent.'
   });
 });
 
