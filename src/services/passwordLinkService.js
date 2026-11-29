@@ -197,8 +197,7 @@ async function completePasswordLink({ token, password }) {
     await client.query(
       `UPDATE public.users
           SET status = CASE WHEN $2 = 'setup' THEN 'active' ELSE status END,
-              must_change_password = false,
-              updated_at = now()
+              must_change_password = false
         WHERE id = $1`,
       [record.user_id, record.purpose]
     );
