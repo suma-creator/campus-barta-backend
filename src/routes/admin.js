@@ -263,8 +263,8 @@ router.post('/users/:id/enrollments', async (req, res) => {
   if (!Array.isArray(courseIds) || courseIds.some((id) => typeof id !== 'string' || !uuid.test(id)) || new Set(courseIds).size !== courseIds.length) {
     throw new ApiError(400, 'course_ids must be an array of unique course UUIDs');
   }
-  const student = await pool.query("select id, department_id from users where id=$1 and role='student' and status='active' and batch='2022-23' and department_id=(select id from departments where code='ICT')", [studentId]);
-  if (!student.rows[0]) throw new ApiError(404, 'Active student not found');
+  const student = await pool.query("select id, department_id from users where id=$1 and role='student' and status in ('invited','active') and batch='2022-23' and department_id=(select id from departments where code='ICT')", [studentId]);
+  if (!student.rows[0]) throw new ApiError(404, 'Student account not found');
   if (courseIds.length) {
     const courses = await pool.query(
       "select id from courses where id = any($1::uuid[]) and department_id=$2 and is_active=true and department_id=(select id from departments where code='ICT')", 
