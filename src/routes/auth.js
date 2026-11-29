@@ -1,6 +1,12 @@
 const express = require('express');
 const router = express.Router();
 
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, (char) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[char]);
+}
+
 const { pool } = require('../db');
 const { requireAuth } = require('../auth');
 const { ApiError } = require('../errors');
@@ -133,7 +139,7 @@ router.post('/setup-password', async (req, res) => {
     if (!(error instanceof ApiError)) throw error;
     const result = await renderPasswordPage(token);
     return res.status(error.status).type('html').send(
-      result.status === 200 ? result.html.replace('</form>', `<p class="error">${error.message}</p></form>`) : result.html
+      result.status === 200 ? result.html.replace('</form>', `<p class="error">${escapeHtml(error.message)}</p></form>`) : result.html
     );
   }
 });
