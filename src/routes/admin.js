@@ -158,6 +158,7 @@ router.get('/users/students', async (req, res) => {
     `select id, login_id, name, email, batch
        from users
       where role='student' and status='active' and batch='2022-23'
+        and department_id=(select id from departments where code='ICT')
       order by login_id`,
     []
   );
