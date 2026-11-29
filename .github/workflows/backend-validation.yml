@@ -1,0 +1,23 @@
+name: Backend validation
+
+on:
+  pull_request:
+    branches: [feature/2022-23-batch-scope]
+  push:
+    branches: [feature/role-based-academic-modules]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npm test

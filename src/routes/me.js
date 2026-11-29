@@ -3,6 +3,7 @@
 const router = require('express').Router();
 const { pool, withTx } = require('../db');
 const { ApiError } = require('../errors');
+const { audit } = require('../audit');
 const { loadStudentView } = require('../studentView');
 const { attendanceResult } = require('../calc');
 const S = require('../sheets');
@@ -47,6 +48,64 @@ router.get('/attendance', async (req, res) => {
   res.json({ attendance });
 });
 
+// Read-only enrolled course list for the authenticated student.
+router.get('/courses', async (req, res) => {
+  const { rows } = await pool.query(
+    `select c.id, c.code, c.title, c.course_type, c.credit, c.semester_no
+       from enrollments e
+       join courses c on c.id = e.course_id
+       join users u on u.id = e.student_id
+      where e.student_id = $1
+        and c.department_id = u.department_id
+      order by c.semester_no, c.code`,
+    [req.user.id]
+  );
+  res.json({ courses: rows });
+});
+
+
+router.get('/routine', async (req, res) => {
+  const { rows } = await pool.query(
+    `select r.id, c.code, c.title, r.batch, r.semester_no, r.weekday,
+            to_char(r.start_time, 'HH24:MI') as start_time,
+            to_char(r.end_time, 'HH24:MI') as end_time, r.room,
+            u.name as teacher_name
+       from users student
+       join enrollments e on e.student_id=student.id
+       join courses c on c.id=e.course_id
+       join class_routines r on r.course_id=c.id and r.batch=student.batch
+       left join users u on u.id=r.teacher_id
+      where student.id=$1
+        and (student.current_semester is null or r.semester_no=student.current_semester)
+      order by r.weekday, r.start_time`,
+    [req.user.id]
+  );
+  res.json({ routines: rows });
+});
+
+
+router.get('/routine-changes', async (req, res) => {
+  const { rows } = await pool.query(
+    `select ch.id, ch.class_date, ch.change_type, ch.new_start_time, ch.new_end_time,
+            ch.new_room, ch.message, r.semester_no, r.weekday,
+            to_char(r.start_time, 'HH24:MI') as start_time,
+            to_char(r.end_time, 'HH24:MI') as end_time, r.room as original_room,
+            c.code, c.title, u.name as teacher_name
+       from users student
+       join enrollments e on e.student_id=student.id
+       join class_routines r on r.course_id=e.course_id and r.batch=student.batch
+       join class_routine_changes ch on ch.routine_id=r.id
+       join courses c on c.id=r.course_id
+       left join users u on u.id=r.teacher_id
+      where student.id=$1
+        and (student.current_semester is null or r.semester_no=student.current_semester)
+        and ch.class_date >= current_date
+      order by ch.class_date, r.start_time`,
+    [req.user.id]);
+  res.json({ changes: rows });
+});
+
+
 router.get('/results', async (req, res) => {
   res.json(await loadStudentView(pool, req.user.id));
 });
@@ -78,6 +137,20 @@ router.get('/marksheet/:semester', async (req, res) => {
   res.setHeader('Content-Disposition', `attachment; filename="marksheet-${student.login_id}-sem${n}.pdf"`);
   res.setHeader('Cache-Control', 'no-store');
   renderMarksheet(res, { student, semester, serial });
+});
+
+router.get('/calendar', async (req, res) => {
+  const { rows } = await pool.query(
+    `select e.id,e.title,e.description,e.event_type,e.starts_at,e.ends_at,
+            d.code as department_code,e.batch,e.section
+       from academic_events e
+       join users u on u.id=$1
+       left join departments d on d.id=e.department_id
+      where (e.department_id is null or e.department_id=u.department_id)
+        and (e.batch is null or e.batch=u.batch)
+        and (e.section is null or e.section=u.section)
+      order by e.starts_at`, [req.user.id]);
+  res.json({ events: rows });
 });
 
 module.exports = router;

@@ -10,6 +10,24 @@ const S = require('../sheets');
 
 const LOCKED_MSG = 'These marks are locked. A correction must be authorised by the administrator.';
 
+
+router.get('/routine', async (req, res) => {
+  const { rows } = await pool.query(
+    `select r.id, c.code, c.title, r.batch, r.semester_no, r.weekday,
+            to_char(r.start_time, 'HH24:MI') as start_time,
+            to_char(r.end_time, 'HH24:MI') as end_time, r.room,
+            u.name as teacher_name
+       from course_assignments a
+       join class_routines r on r.course_id=a.course_id and r.batch=a.batch
+       join courses c on c.id=r.course_id
+       left join users u on u.id=r.teacher_id
+      where a.teacher_id=$1 and a.role='course_teacher'
+      order by r.weekday, r.start_time`,
+    [req.user.id]
+  );
+  res.json({ routines: rows });
+});
+
 router.get('/mine', async (req, res) => {
   const { rows } = await pool.query(
     `select s.id, s.batch, s.status, s.teacher_status, s.examiner_status, c.code, c.title, c.credit, a.role,
@@ -24,6 +42,41 @@ router.get('/mine', async (req, res) => {
 });
 
 // Course Teacher and Examiner see only their own assigned final-exam part.
+
+router.get('/calendar', async (req, res) => {
+  const { rows } = await pool.query(
+    `select e.id,e.title,e.description,e.event_type,e.starts_at,e.ends_at,
+            d.code as department_code,e.batch,e.section
+       from academic_events e
+       join users u on u.id=$1
+       left join departments d on d.id=e.department_id
+      where (e.department_id is null or e.department_id=u.department_id)
+        and (e.batch is null or e.batch=u.batch)
+        and (e.section is null or e.section=u.section)
+      order by e.starts_at`, [req.user.id]);
+  res.json({ events: rows });
+});
+
+
+router.get('/routine-changes', async (req, res) => {
+  const { rows } = await pool.query(
+    `select ch.id, ch.class_date, ch.change_type, ch.new_start_time, ch.new_end_time,
+            ch.new_room, ch.message, r.semester_no, r.weekday,
+            to_char(r.start_time, 'HH24:MI') as start_time,
+            to_char(r.end_time, 'HH24:MI') as end_time, r.room as original_room,
+            c.code, c.title
+       from course_assignments a
+       join class_routines r on r.course_id=a.course_id and r.batch=a.batch
+       join class_routine_changes ch on ch.routine_id=r.id
+       join courses c on c.id=r.course_id
+      where a.teacher_id=$1 and a.role='course_teacher'
+        and ch.class_date >= current_date
+      order by ch.class_date, r.start_time`,
+    [req.user.id]);
+  res.json({ changes: rows });
+});
+
+
 router.get('/:id', async (req, res) => {
   const sheet = await S.getSheet(pool, req.params.id);
   const assignment = await S.assignedAssignment(pool, sheet, req.user.id);
@@ -178,5 +231,6 @@ router.post('/:id/submit', async (req, res) => {
   });
   res.json({ ok: true });
 });
+
 
 module.exports = router;

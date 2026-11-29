@@ -158,6 +158,7 @@ router.get('/users/students', async (req, res) => {
     `select id, login_id, name, email, batch
        from users
       where role='student' and status='active' and batch='2022-23'
+        and department_id=(select id from departments where code='ICT')
       order by login_id`,
     []
   );
@@ -262,8 +263,8 @@ router.post('/users/:id/enrollments', async (req, res) => {
   if (!Array.isArray(courseIds) || courseIds.some((id) => typeof id !== 'string' || !uuid.test(id)) || new Set(courseIds).size !== courseIds.length) {
     throw new ApiError(400, 'course_ids must be an array of unique course UUIDs');
   }
-  const student = await pool.query("select id, department_id from users where id=$1 and role='student' and status='active' and batch='2022-23' and department_id=(select id from departments where code='ICT')", [studentId]);
-  if (!student.rows[0]) throw new ApiError(404, 'Active student not found');
+  const student = await pool.query("select id, department_id from users where id=$1 and role='student' and status in ('invited','active') and batch='2022-23' and department_id=(select id from departments where code='ICT')", [studentId]);
+  if (!student.rows[0]) throw new ApiError(404, 'Student account not found');
   if (courseIds.length) {
     const courses = await pool.query(
       "select id from courses where id = any($1::uuid[]) and department_id=$2 and is_active=true and department_id=(select id from departments where code='ICT')", 
@@ -291,5 +292,314 @@ router.post('/users/teachers', async (req, res) => {
   const user = await createAccount(req.body || {}, 'teacher', req.user.id);
   res.status(201).json({ ok: true, user });
 });
+
+
+const ROUTINE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+function validateRoutine(body) {
+  const course_id = typeof body.course_id === 'string' ? body.course_id.trim() : '';
+  const batch = typeof body.batch === 'string' ? body.batch.trim() : '';
+  const semester_no = Number(body.semester_no);
+  const weekday = Number(body.weekday);
+  const start_time = typeof body.start_time === 'string' ? body.start_time : '';
+  const end_time = typeof body.end_time === 'string' ? body.end_time : '';
+  const room = typeof body.room === 'string' ? body.room.trim() : null;
+  const teacher_id = body.teacher_id == null || body.teacher_id === '' ? null : body.teacher_id;
+  if (!ROUTINE_UUID.test(course_id)) throw new ApiError(400, 'A valid course_id is required');
+  if (batch !== '2022-23') throw new ApiError(400, 'এই পর্যায়ে শুধু 2022-23 Batch-এর routine তৈরি করা যাবে');
+  if (!Number.isInteger(semester_no) || semester_no < 1 || semester_no > 8) throw new ApiError(400, 'semester_no must be between 1 and 8');
+  if (!Number.isInteger(weekday) || weekday < 1 || weekday > 7) throw new ApiError(400, 'weekday must be between 1 and 7');
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(start_time) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(end_time) || start_time >= end_time) {
+    throw new ApiError(400, 'Valid start_time and end_time are required; end_time must be later');
+  }
+  if (teacher_id !== null && !ROUTINE_UUID.test(teacher_id)) throw new ApiError(400, 'Invalid teacher_id');
+  if (room && room.length > 80) throw new ApiError(400, 'room must be 80 characters or fewer');
+  return { course_id, batch, semester_no, weekday, start_time, end_time, room, teacher_id };
+}
+
+async function ensureNoRoutineConflict(db, routine, ignoreId = null) {
+  // Serialize routine writes for the same weekday to avoid concurrent double-booking.
+  await db.query('select pg_advisory_xact_lock($1, $2)', [202223, routine.weekday]);
+  const { rows } = await db.query(
+    `select r.id, r.batch, r.semester_no, r.weekday, r.start_time, r.end_time,
+            r.room, r.teacher_id, c.code as course_code
+       from class_routines r
+       join courses c on c.id=r.course_id
+      where r.weekday=$1
+        and r.start_time < $2::time
+        and r.end_time > $3::time
+        and ($4::uuid is null or r.id <> $4::uuid)
+        and (
+          (r.batch=$5 and r.semester_no=$6)
+          or ($7::uuid is not null and r.teacher_id=$7::uuid)
+          or ($8::text is not null and lower(trim(r.room))=lower(trim($8::text)))
+        )
+      limit 1`,
+    [routine.weekday, routine.end_time, routine.start_time, ignoreId,
+      routine.batch, routine.semester_no, routine.teacher_id, routine.room]
+  );
+  if (!rows[0]) return;
+  const conflict = rows[0];
+  if (conflict.batch === routine.batch && conflict.semester_no === routine.semester_no) {
+    throw new ApiError(409, `Student timetable conflict: ${conflict.course_code} already occupies this time for Batch ${conflict.batch}, Semester ${conflict.semester_no}`);
+  }
+  if (routine.teacher_id && conflict.teacher_id === routine.teacher_id) {
+    throw new ApiError(409, `Teacher timetable conflict: the selected teacher is already assigned to ${conflict.course_code} at this time`);
+  }
+  throw new ApiError(409, `Room conflict: ${conflict.room} is already booked for ${conflict.course_code} at this time`);
+}
+
+async function ensureRoutineReferences(db, routine) {
+  const course = await db.query(
+    "select id from courses where id=$1 and semester_no=$2 and department_id=(select id from departments where code='ICT')",
+    [routine.course_id, routine.semester_no]
+  );
+  if (!course.rows[0]) throw new ApiError(400, 'Course must belong to ICT and match the selected semester');
+  if (routine.teacher_id) {
+    const assigned = await db.query(
+      "select 1 from course_assignments where course_id=$1 and batch=$2 and teacher_id=$3 and role='course_teacher'",
+      [routine.course_id, routine.batch, routine.teacher_id]
+    );
+    if (!assigned.rows[0]) throw new ApiError(400, 'Selected teacher must be the assigned Course Teacher for this course and batch');
+  }
+}
+
+// Admin manages weekly routine entries for the approved ICT 2022-23 scope.
+router.get('/routine', async (req, res) => {
+  const batch = req.query.batch || '2022-23';
+  const semester = req.query.semester_no == null ? null : Number(req.query.semester_no);
+  if (batch !== '2022-23') throw new ApiError(400, 'Only the 2022-23 batch is currently supported');
+  if (semester !== null && (!Number.isInteger(semester) || semester < 1 || semester > 8)) throw new ApiError(400, 'semester_no must be between 1 and 8');
+  const { rows } = await pool.query(
+    `select r.id, r.course_id, c.code, c.title, r.batch, r.semester_no,
+            r.weekday, to_char(r.start_time, 'HH24:MI') as start_time,
+            to_char(r.end_time, 'HH24:MI') as end_time, r.room,
+            r.teacher_id, u.name as teacher_name
+       from class_routines r join courses c on c.id=r.course_id
+       left join users u on u.id=r.teacher_id
+      where r.batch=$1 and ($2::int is null or r.semester_no=$2)
+      order by r.semester_no, r.weekday, r.start_time`,
+    [batch, semester]
+  );
+  res.json({ routines: rows });
+});
+
+router.post('/routine', async (req, res) => {
+  const routine = validateRoutine(req.body || {});
+  await ensureRoutineReferences(pool, routine);
+  const created = await withTx(async (c) => {
+    await ensureNoRoutineConflict(c, routine);
+    const { rows } = await c.query(
+      `insert into class_routines
+        (course_id,batch,semester_no,weekday,start_time,end_time,room,teacher_id,created_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+       returning id,course_id,batch,semester_no,weekday,start_time,end_time,room,teacher_id`,
+      [routine.course_id,routine.batch,routine.semester_no,routine.weekday,routine.start_time,routine.end_time,routine.room,routine.teacher_id,req.user.id]
+    );
+    await audit(c, req.user.id, 'routine.create', 'class_routine', rows[0].id, null, rows[0]);
+    return rows[0];
+  });
+  res.status(201).json({ ok: true, routine: created });
+});
+
+router.post('/routine/:id/update', async (req, res) => {
+  if (!ROUTINE_UUID.test(req.params.id)) throw new ApiError(400, 'Invalid routine ID');
+  const routine = validateRoutine(req.body || {});
+  await ensureRoutineReferences(pool, routine);
+  const updated = await withTx(async (c) => {
+    const previous = await c.query('select * from class_routines where id=$1 for update', [req.params.id]);
+    if (!previous.rows[0]) throw new ApiError(404, 'Routine entry not found');
+    await ensureNoRoutineConflict(c, routine, req.params.id);
+    const { rows } = await c.query(
+      `update class_routines set course_id=$2,batch=$3,semester_no=$4,weekday=$5,
+        start_time=$6,end_time=$7,room=$8,teacher_id=$9,updated_at=now()
+       where id=$1
+       returning id,course_id,batch,semester_no,weekday,start_time,end_time,room,teacher_id`,
+      [req.params.id,routine.course_id,routine.batch,routine.semester_no,routine.weekday,routine.start_time,routine.end_time,routine.room,routine.teacher_id]
+    );
+    await audit(c, req.user.id, 'routine.update', 'class_routine', req.params.id, previous.rows[0], rows[0]);
+    return rows[0];
+  });
+  res.json({ ok: true, routine: updated });
+});
+
+router.post('/routine/:id/delete', async (req, res) => {
+  if (!ROUTINE_UUID.test(req.params.id)) throw new ApiError(400, 'Invalid routine ID');
+  await withTx(async (c) => {
+    const previous = await c.query('delete from class_routines where id=$1 returning *', [req.params.id]);
+    if (!previous.rows[0]) throw new ApiError(404, 'Routine entry not found');
+    await audit(c, req.user.id, 'routine.delete', 'class_routine', req.params.id, previous.rows[0], null);
+  });
+  res.json({ ok: true });
+});
+
+ 
+// Academic calendar management. Events may be university-wide or targeted to ICT / batch.
+const EVENT_TYPES = ['semester', 'holiday', 'exam', 'registration', 'result', 'club', 'general'];
+function validateEvent(body) {
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  const description = typeof body.description === 'string' ? body.description.trim() : null;
+  const event_type = body.event_type;
+  const starts_at = body.starts_at;
+  const ends_at = body.ends_at || null;
+  const batch = body.batch || null;
+  const section = body.section || null;
+  const department_id = body.department_id || null;
+  if (!title || title.length > 180) throw new ApiError(400, 'Event title is required (maximum 180 characters)');
+  if (!EVENT_TYPES.includes(event_type)) throw new ApiError(400, 'Invalid event_type');
+  if (!starts_at || Number.isNaN(Date.parse(starts_at))) throw new ApiError(400, 'A valid starts_at date is required');
+  if (ends_at && (Number.isNaN(Date.parse(ends_at)) || Date.parse(ends_at) < Date.parse(starts_at))) throw new ApiError(400, 'ends_at must be a valid date after starts_at');
+  if (batch !== null && batch !== '2022-23') throw new ApiError(400, 'Only 2022-23 batch targeting is currently supported');
+  if (section !== null && (typeof section !== 'string' || section.trim().length > 30)) throw new ApiError(400, 'Invalid section');
+  if (department_id !== null && !COURSE_UUID.test(department_id)) throw new ApiError(400, 'Invalid department_id');
+  return { title, description, event_type, starts_at, ends_at, batch, section, department_id };
+}
+router.get('/calendar', async (req, res) => {
+  const { rows } = await pool.query(
+    `select e.*, d.code as department_code
+       from academic_events e left join departments d on d.id=e.department_id
+      where (e.batch is null or e.batch='2022-23')
+      order by e.starts_at`);
+  res.json({ events: rows });
+});
+router.post('/calendar', async (req, res) => {
+  const event = validateEvent(req.body || {});
+  if (event.department_id) {
+    const d = await pool.query("select id from departments where id=$1 and code='ICT'", [event.department_id]);
+    if (!d.rows[0]) throw new ApiError(400, 'Only the ICT department is currently supported');
+  }
+  const created = await withTx(async (c) => {
+    const { rows } = await c.query(
+      `insert into academic_events (title,description,event_type,starts_at,ends_at,department_id,batch,section,created_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8,$9) returning *`,
+      [event.title,event.description,event.event_type,event.starts_at,event.ends_at,event.department_id,event.batch,event.section,req.user.id]);
+    await audit(c, req.user.id, 'calendar.create', 'academic_event', rows[0].id, null, rows[0]);
+    return rows[0];
+  });
+  res.status(201).json({ ok: true, event: created });
+});
+router.post('/calendar/:id/update', async (req, res) => {
+  if (!COURSE_UUID.test(req.params.id)) throw new ApiError(400, 'Invalid event ID');
+  const event = validateEvent(req.body || {});
+  if (event.department_id) {
+    const d = await pool.query("select id from departments where id=$1 and code='ICT'", [event.department_id]);
+    if (!d.rows[0]) throw new ApiError(400, 'Only the ICT department is currently supported');
+  }
+  const updated = await withTx(async (c) => {
+    const previous = await c.query('select * from academic_events where id=$1 for update', [req.params.id]);
+    if (!previous.rows[0]) throw new ApiError(404, 'Event not found');
+    const { rows } = await c.query(
+      `update academic_events set title=$2,description=$3,event_type=$4,starts_at=$5,ends_at=$6,
+       department_id=$7,batch=$8,section=$9,updated_at=now() where id=$1 returning *`,
+      [req.params.id,event.title,event.description,event.event_type,event.starts_at,event.ends_at,event.department_id,event.batch,event.section]);
+    await audit(c, req.user.id, 'calendar.update', 'academic_event', req.params.id, previous.rows[0], rows[0]);
+    return rows[0];
+  });
+  res.json({ ok: true, event: updated });
+});
+router.post('/calendar/:id/delete', async (req, res) => {
+  if (!COURSE_UUID.test(req.params.id)) throw new ApiError(400, 'Invalid event ID');
+  await withTx(async (c) => {
+    const previous = await c.query('delete from academic_events where id=$1 returning *', [req.params.id]);
+    if (!previous.rows[0]) throw new ApiError(404, 'Event not found');
+    await audit(c, req.user.id, 'calendar.delete', 'academic_event', req.params.id, previous.rows[0], null);
+  });
+  res.json({ ok: true });
+});
+
+
+const ROUTINE_CHANGE_TYPES = ['cancelled', 'rescheduled', 'room_changed'];
+function validateRoutineChange(body) {
+  const routine_id = typeof body.routine_id === 'string' ? body.routine_id.trim() : '';
+  const class_date = typeof body.class_date === 'string' ? body.class_date.trim() : '';
+  const change_type = body.change_type;
+  const message = typeof body.message === 'string' ? body.message.trim() : '';
+  const new_start_time = body.new_start_time || null;
+  const new_end_time = body.new_end_time || null;
+  const new_room = typeof body.new_room === 'string' ? body.new_room.trim() : null;
+  if (!ROUTINE_UUID.test(routine_id)) throw new ApiError(400, 'A valid routine_id is required');
+  const parsedDate = new Date(`${class_date}T00:00:00.000Z`);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(class_date) || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== class_date) {
+    throw new ApiError(400, 'class_date must use YYYY-MM-DD');
+  }
+  if (!ROUTINE_CHANGE_TYPES.includes(change_type)) throw new ApiError(400, 'Invalid change_type');
+  if (!message || message.length > 500) throw new ApiError(400, 'A message is required (maximum 500 characters)');
+  if (change_type === 'rescheduled') {
+    if (typeof new_start_time !== 'string' || typeof new_end_time !== 'string' ||
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(new_start_time) ||
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(new_end_time) || new_start_time >= new_end_time) {
+      throw new ApiError(400, 'A valid new_start_time and new_end_time are required for rescheduling');
+    }
+  } else if (new_start_time || new_end_time) {
+    throw new ApiError(400, 'New time is only allowed for rescheduled classes');
+  }
+  if (change_type === 'room_changed' && !new_room) throw new ApiError(400, 'new_room is required for a room change');
+  if (new_room && new_room.length > 80) throw new ApiError(400, 'new_room must be 80 characters or fewer');
+  return { routine_id, class_date, change_type, message, new_start_time, new_end_time, new_room };
+}
+
+router.get('/routine-changes', async (req, res) => {
+  const { rows } = await pool.query(
+    `select ch.id, ch.routine_id, ch.class_date, ch.change_type, ch.new_start_time,
+            ch.new_end_time, ch.new_room, ch.message, r.batch, r.semester_no, r.weekday,
+            to_char(r.start_time, 'HH24:MI') as start_time,
+            to_char(r.end_time, 'HH24:MI') as end_time, r.room as original_room,
+            c.code, c.title
+       from class_routine_changes ch
+       join class_routines r on r.id=ch.routine_id
+       join courses c on c.id=r.course_id
+      where r.batch='2022-23'
+      order by ch.class_date, r.start_time`);
+  res.json({ changes: rows });
+});
+
+router.post('/routine-changes', async (req, res) => {
+  const change = validateRoutineChange(req.body || {});
+  const routine = await pool.query(
+    "select r.id from class_routines r join courses c on c.id=r.course_id join departments d on d.id=c.department_id where r.id=$1 and r.batch='2022-23' and d.code='ICT'",
+    [change.routine_id]);
+  if (!routine.rows[0]) throw new ApiError(404, 'ICT 2022-23 routine entry not found');
+  const created = await withTx(async (c) => {
+    const { rows } = await c.query(
+      `insert into class_routine_changes
+        (routine_id,class_date,change_type,new_start_time,new_end_time,new_room,message,created_by)
+       values ($1,$2,$3,$4,$5,$6,$7,$8) returning *`,
+      [change.routine_id,change.class_date,change.change_type,change.new_start_time,change.new_end_time,change.new_room,change.message,req.user.id]);
+    await audit(c, req.user.id, 'routine.change.create', 'class_routine_change', rows[0].id, null, rows[0]);
+    return rows[0];
+  });
+  res.status(201).json({ ok: true, change: created });
+});
+
+router.post('/routine-changes/:id/update', async (req, res) => {
+  if (!ROUTINE_UUID.test(req.params.id)) throw new ApiError(400, 'Invalid routine change ID');
+  const change = validateRoutineChange(req.body || {});
+  const updated = await withTx(async (c) => {
+    const previous = await c.query('select * from class_routine_changes where id=$1 for update', [req.params.id]);
+    if (!previous.rows[0]) throw new ApiError(404, 'Routine change not found');
+    const routine = await c.query(
+      "select r.id from class_routines r join courses c on c.id=r.course_id join departments d on d.id=c.department_id where r.id=$1 and r.batch='2022-23' and d.code='ICT'",
+      [change.routine_id]);
+    if (!routine.rows[0]) throw new ApiError(404, 'ICT 2022-23 routine entry not found');
+    const { rows } = await c.query(
+      `update class_routine_changes set routine_id=$2,class_date=$3,change_type=$4,
+        new_start_time=$5,new_end_time=$6,new_room=$7,message=$8,updated_at=now()
+       where id=$1 returning *`,
+      [req.params.id,change.routine_id,change.class_date,change.change_type,change.new_start_time,change.new_end_time,change.new_room,change.message]);
+    await audit(c, req.user.id, 'routine.change.update', 'class_routine_change', req.params.id, previous.rows[0], rows[0]);
+    return rows[0];
+  });
+  res.json({ ok: true, change: updated });
+});
+
+router.post('/routine-changes/:id/delete', async (req, res) => {
+  if (!ROUTINE_UUID.test(req.params.id)) throw new ApiError(400, 'Invalid routine change ID');
+  await withTx(async (c) => {
+    const { rows } = await c.query('delete from class_routine_changes where id=$1 returning *', [req.params.id]);
+    if (!rows[0]) throw new ApiError(404, 'Routine change not found');
+    await audit(c, req.user.id, 'routine.change.delete', 'class_routine_change', req.params.id, rows[0], null);
+  });
+  res.json({ ok: true });
+});
+
 
 module.exports = router;
