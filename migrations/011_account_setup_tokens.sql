@@ -16,3 +16,8 @@ CREATE INDEX account_setup_tokens_user_purpose_idx
 CREATE INDEX account_setup_tokens_expiry_idx
   ON account_setup_tokens (expires_at)
   WHERE used_at IS NULL;
+
+-- Password setup tokens are server-only. The backend connects with its
+-- server-side database credentials; client roles must never access this table.
+ALTER TABLE account_setup_tokens ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE account_setup_tokens FROM PUBLIC, anon, authenticated;
