@@ -1,18 +1,9 @@
 const crypto = require('node:crypto');
 const { pool, withTx } = require('../db');
 const { ApiError } = require('../errors');
+const { hashToken, isValidToken, escapeHtml } = require('./passwordLinkUtils');
 
 const TOKEN_TTL_MINUTES = 30;
-
-function hashToken(token) {
-  return crypto.createHash('sha256').update(token).digest('hex');
-}
-
-function escapeHtml(value) {
-  return String(value ?? '').replace(/[&<>"']/g, (char) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-  })[char]);
-}
 
 function setupPage(token, error = '') {
   const safeToken = escapeHtml(token);
@@ -120,7 +111,7 @@ async function issuePasswordLink({ userId, email, name, purpose, createdBy = nul
 }
 
 async function renderPasswordPage(token) {
-  if (typeof token !== 'string' || !/^[a-f0-9]{64}$/i.test(token)) {
+  if (!isValidToken(token)) {
     return { status: 400, html: setupPage('', 'This password link is invalid.') };
   }
   const { rows } = await pool.query(
