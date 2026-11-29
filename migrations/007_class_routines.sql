@@ -20,3 +20,7 @@ CREATE INDEX class_routines_batch_semester_day_idx
 
 CREATE INDEX class_routines_teacher_day_idx
   ON class_routines (teacher_id, weekday, start_time);
+
+-- These tables are accessed through the trusted backend API only.
+ALTER TABLE class_routines ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE class_routines FROM PUBLIC, anon, authenticated;
