@@ -79,7 +79,7 @@ router.post('/forgot-password', async (req, res) => {
 
   const { rows } = await pool.query(
     `SELECT id, email, name FROM public.users
-      WHERE lower(email) = lower($1) AND status = 'active'
+      WHERE lower(email) = lower($1) AND status IN ('active', 'invited')
       LIMIT 1`,
     [email.trim()]
   );
@@ -89,7 +89,7 @@ router.post('/forgot-password', async (req, res) => {
         userId: rows[0].id,
         email: rows[0].email,
         name: rows[0].name,
-        purpose: 'recovery'
+        purpose: rows[0].status === 'invited' ? 'setup' : 'recovery'
       });
     } catch (error) {
       // Keep the response identical for existing and unknown email addresses.
