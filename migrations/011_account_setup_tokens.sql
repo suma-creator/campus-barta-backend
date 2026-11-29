@@ -13,6 +13,13 @@ CREATE TABLE account_setup_tokens (
 
 CREATE INDEX account_setup_tokens_user_purpose_idx
   ON account_setup_tokens (user_id, purpose, created_at DESC);
+
+-- At most one unused setup/recovery link may exist for a user and purpose.
+-- This also closes the race between simultaneous reset requests.
+CREATE UNIQUE INDEX IF NOT EXISTS account_setup_tokens_one_unused_idx
+  ON account_setup_tokens (user_id, purpose)
+  WHERE used_at IS NULL;
+
 CREATE INDEX account_setup_tokens_expiry_idx
   ON account_setup_tokens (expires_at)
   WHERE used_at IS NULL;
