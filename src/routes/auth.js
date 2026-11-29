@@ -84,12 +84,17 @@ router.post('/forgot-password', async (req, res) => {
     [email.trim()]
   );
   if (rows[0]) {
-    await issuePasswordLink({
-      userId: rows[0].id,
-      email: rows[0].email,
-      name: rows[0].name,
-      purpose: 'recovery'
-    });
+    try {
+      await issuePasswordLink({
+        userId: rows[0].id,
+        email: rows[0].email,
+        name: rows[0].name,
+        purpose: 'recovery'
+      });
+    } catch (error) {
+      // Keep the response identical for existing and unknown email addresses.
+      console.error('Password recovery email could not be sent:', error.message);
+    }
   }
 
   res.json({
