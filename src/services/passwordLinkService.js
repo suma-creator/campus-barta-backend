@@ -167,7 +167,10 @@ async function completePasswordLink({ token, password }) {
     throw new ApiError(400, 'Password must contain 8 to 128 characters');
   }
 
-  await withTx(async (client) => {
+  // Claim and consume the token in a short transaction BEFORE calling Supabase.
+  // This guarantees a second request cannot replay the same link, even if the
+  // external Auth request succeeds but the application process later crashes.
+  const record = await withTx(async (client) => {
     const { rows } = await client.query(
       `SELECT t.id, t.user_id, t.purpose, u.status
          FROM account_setup_tokens t
@@ -178,30 +181,39 @@ async function completePasswordLink({ token, password }) {
         FOR UPDATE OF t, u`,
       [hashToken(token)]
     );
-    const record = rows[0];
-    if (!record) {
+    const current = rows[0];
+    if (!current) {
       throw new ApiError(410, 'This link has expired or has already been used. Request a new password email.');
     }
-    if (record.purpose === 'setup' && record.status !== 'invited') {
+    if (current.purpose === 'setup' && current.status !== 'invited') {
       throw new ApiError(410, 'This invitation is no longer valid. Contact the administrator.');
     }
-    if (record.purpose === 'recovery' && record.status !== 'active') {
+    if (current.purpose === 'recovery' && current.status !== 'active') {
       throw new ApiError(410, 'This account cannot reset its password.');
     }
 
-    await updateSupabasePassword(record.user_id, password);
-    await client.query(
-      'UPDATE account_setup_tokens SET used_at = now() WHERE id = $1',
-      [record.id]
+    const claimed = await client.query(
+      `UPDATE account_setup_tokens
+          SET used_at = now()
+        WHERE id = $1 AND used_at IS NULL
+        RETURNING id`,
+      [current.id]
     );
-    await client.query(
-      `UPDATE public.users
-          SET status = CASE WHEN $2 = 'setup' THEN 'active' ELSE status END,
-              must_change_password = false
-        WHERE id = $1`,
-      [record.user_id, record.purpose]
-    );
+    if (!claimed.rows[0]) {
+      throw new ApiError(410, 'This password link has already been used. Request a new email.');
+    }
+    return current;
   });
+
+  // If Supabase is temporarily unavailable, the user can request a fresh link.
+  await updateSupabasePassword(record.user_id, password);
+  await pool.query(
+    `UPDATE public.users
+        SET status = CASE WHEN $2 = 'setup' THEN 'active' ELSE status END,
+            must_change_password = false
+      WHERE id = $1`,
+    [record.user_id, record.purpose]
+  );
 }
 
 module.exports = {
