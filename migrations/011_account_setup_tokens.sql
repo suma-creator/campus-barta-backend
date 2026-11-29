@@ -17,6 +17,14 @@ CREATE INDEX account_setup_tokens_expiry_idx
   ON account_setup_tokens (expires_at)
   WHERE used_at IS NULL;
 
+
+-- Enforce case-insensitive uniqueness even when two administrators create
+-- accounts concurrently with different letter casing.
+CREATE UNIQUE INDEX IF NOT EXISTS users_login_id_lower_uidx
+  ON public.users (lower(login_id));
+CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_uidx
+  ON public.users (lower(email));
+
 -- Password setup tokens are server-only. The backend connects with its
 -- server-side database credentials; client roles must never access this table.
 ALTER TABLE account_setup_tokens ENABLE ROW LEVEL SECURITY;
