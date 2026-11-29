@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 
 const { escapeHtml } = require('../services/passwordLinkUtils');
+const { resolveLoginUser } = require('../services/authUtils');
 
 const { pool } = require('../db');
 const { requireAuth } = require('../auth');
@@ -31,10 +32,10 @@ router.post('/login', async (req, res) => {
             preferred_language, must_change_password
        FROM public.users
       WHERE lower(email) = lower($1) OR lower(login_id) = lower($1)
-      LIMIT 1`,
+      LIMIT 2`,
     [identifier.trim()]
   );
-  const user = rows[0];
+  const user = resolveLoginUser(rows);
   if (!user || user.status !== 'active') {
     throw new ApiError(401, 'Invalid Login ID/email or password');
   }
