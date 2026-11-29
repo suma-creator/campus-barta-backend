@@ -114,7 +114,7 @@ async function createAccount(body, role, actorId) {
   }
 
   const existing = await pool.query(
-    'SELECT id FROM public.users WHERE lower(login_id) = lower($1) OR lower(email) = lower($2) LIMIT 1',
+    'SELECT id FROM public.users\n      WHERE lower(login_id) IN (lower($1), lower($2))\n         OR lower(email) IN (lower($1), lower($2))\n      LIMIT 1',
     [common.login_id, common.email]
   );
   if (existing.rows.length) throw new ApiError(409, 'Login ID or email already exists');
