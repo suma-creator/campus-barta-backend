@@ -108,3 +108,13 @@ CREATE TABLE class_announcement_reports (
 -- Curriculum uses the existing courses table. These indexes support semester catalog browsing.
 CREATE INDEX IF NOT EXISTS courses_curriculum_idx
   ON courses (department_id, semester_no, code);
+
+-- These tables are accessed through the trusted backend API only.
+ALTER TABLE study_resources ENABLE ROW LEVEL SECURITY;
+ALTER TABLE study_resource_bookmarks ENABLE ROW LEVEL SECURITY;
+ALTER TABLE study_resource_reports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE official_notices ENABLE ROW LEVEL SECURITY;
+ALTER TABLE special_user_roles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE class_announcements ENABLE ROW LEVEL SECURITY;
+ALTER TABLE class_announcement_reports ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON TABLE study_resources, study_resource_bookmarks, study_resource_reports, official_notices, special_user_roles, class_announcements, class_announcement_reports FROM PUBLIC, anon, authenticated;
