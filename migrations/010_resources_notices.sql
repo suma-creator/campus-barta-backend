@@ -32,7 +32,8 @@ CREATE TABLE study_resources (
 CREATE INDEX study_resources_browse_idx
   ON study_resources (status, department_id, semester_no, course_id, resource_type, created_at DESC);
 CREATE UNIQUE INDEX study_resources_content_hash_idx
-  ON study_resources (content_hash) WHERE content_hash IS NOT NULL;
+  ON study_resources (content_hash)
+  WHERE content_hash IS NOT NULL AND status <> 'rejected';
 
 CREATE TABLE study_resource_bookmarks (
   resource_id uuid NOT NULL REFERENCES study_resources(id) ON DELETE CASCADE,
@@ -81,6 +82,7 @@ CREATE TABLE special_user_roles (
 CREATE TABLE class_announcements (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   author_id uuid NOT NULL REFERENCES users(id),
+  department_id uuid NOT NULL REFERENCES departments(id),
   batch text NOT NULL,
   section text NOT NULL,
   title text NOT NULL CHECK (length(trim(title)) BETWEEN 3 AND 120),
@@ -92,7 +94,7 @@ CREATE TABLE class_announcements (
   updated_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX class_announcements_target_idx
-  ON class_announcements (batch, section, status, created_at DESC);
+  ON class_announcements (department_id, batch, section, status, created_at DESC);
 
 CREATE TABLE class_announcement_reports (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
