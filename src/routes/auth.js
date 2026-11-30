@@ -97,47 +97,6 @@ router.post('/login', async (req, res) => {
 });
 
 
-// Request Password Reset Email
-router.post('/forgot-password', async (req, res) => {
-  const { email } = req.body || {};
-
-  if (typeof email !== 'string' || !email.trim()) {
-    throw new ApiError(400, 'Email is required');
-  }
-
-  const supabaseUrl = process.env.SUPABASE_URL;
-  const anonKey = process.env.SUPABASE_ANON_KEY;
-  const redirectUrl = process.env.PASSWORD_RESET_REDIRECT_URL;
-
-  if (!supabaseUrl || !anonKey || !redirectUrl) {
-    throw new ApiError(500, 'Password reset configuration is missing');
-  }
-
-  const response = await fetch(
-    `${supabaseUrl.replace(/\/$/, '')}/auth/v1/recover?redirect_to=${encodeURIComponent(redirectUrl)}`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        apikey: anonKey
-      },
-      body: JSON.stringify({
-        email: email.trim()
-      })
-    }
-  );
-
-  if (!response.ok) {
-    throw new ApiError(502, 'Unable to send password reset email');
-  }
-
-  res.json({
-    ok: true,
-    message: 'If an account exists with this email, a password reset email has been sent.'
-  });
-});
-
-
 // Get the currently authenticated user's profile
 router.get('/me', (req, res, next) => requireAuth(req, res, next, { allowPasswordChange: true }), async (req, res) => {
   const { rows } = await pool.query(
