@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildAuthEmail } = require('../src/services/accountService');
+const { buildAuthEmail } = require('../src/utils/authEmail');
 
 test('generated Supabase aliases are deterministic and safe for special Login IDs', () => {
   const alias = buildAuthEmail('ICT/22-23#001', null);
