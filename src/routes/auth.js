@@ -13,7 +13,7 @@ router.post('/login', async (req, res) => {
     (typeof legacyEmail === 'string' ? legacyEmail.trim() : '');
 
   if (!loginIdentifier || typeof password !== 'string' || !password) {
-    throw new ApiError(400, 'Student ID and password are required');
+    throw new ApiError(400, 'Login ID and password are required');
   }
 
   // Resolve Student ID or legacy email to the private Supabase Auth email.
@@ -24,7 +24,7 @@ router.post('/login', async (req, res) => {
     [loginIdentifier]
   );
   const authEmail = profile.rows[0]?.email;
-  if (!authEmail) throw new ApiError(401, 'Invalid Student ID or password');
+  if (!authEmail) throw new ApiError(401, 'Invalid Login ID or password');
 
   const supabaseUrl = process.env.SUPABASE_URL;
   const anonKey = process.env.SUPABASE_ANON_KEY;
