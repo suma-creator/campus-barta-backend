@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const { createAccount } = require('../services/accountService');
 // Administrator / Controller of Examination. Mounted at /api/admin for role = admin.
 // There is deliberately NO route that lets an admin edit marks: they review, publish,
@@ -251,6 +252,46 @@ router.post('/courses/:id/deactivate', async (req, res) => {
     return rows[0];
   });
   res.json({ ok: true, course: changed });
+});
+
+// Admin-assisted password reset. The temporary password is returned once and never stored in plaintext.
+router.post('/users/:id/reset-password', async (req, res) => {
+  const userId = req.params.id;
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  if (!uuid.test(userId)) throw new ApiError(400, 'Invalid user ID');
+
+  const { rows } = await pool.query(
+    "select id, role, login_id from users where id=$1 and status='active' and role in ('student', 'teacher')",
+    [userId]
+  );
+  const account = rows[0];
+  if (!account) throw new ApiError(404, 'Active student or teacher account not found');
+
+  const temporaryPassword = crypto.randomBytes(18).toString('base64url');
+  const supabaseUrl = process.env.SUPABASE_URL?.replace(/\/+$/, '');
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!supabaseUrl || !serviceKey) throw new ApiError(500, 'Password service is not configured');
+
+  // Lock normal app access before changing the Supabase password. If the
+  // external update fails, the existing password can only enter password-change flow.
+  await pool.query('update users set must_change_password=true where id=$1', [userId]);
+
+  const response = await fetch(`${supabaseUrl}/auth/v1/admin/users/${encodeURIComponent(userId)}`, {
+    method: 'PUT',
+    headers: { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ password: temporaryPassword })
+  });
+  if (!response.ok) {
+    console.error('Supabase admin password reset failed:', response.status);
+    throw new ApiError(502, 'Could not reset the account password. The account is locked to the password-change flow; retry the reset if needed.');
+  }
+
+  await withTx(async (client) => {
+    await audit(client, req.user.id, `account.${account.role}.password_reset`, 'user', userId,
+      null, { login_id: account.login_id });
+  });
+
+  res.json({ ok: true, role: account.role, login_id: account.login_id, temporary_password: temporaryPassword });
 });
 
 // Enroll a student in selected courses. Only an administrator can change enrollment.

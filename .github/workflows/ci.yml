@@ -1,0 +1,28 @@
+name: Backend checks
+
+on:
+  pull_request:
+    branches:
+      - feature/2022-23-batch-scope
+  push:
+    branches:
+      - feature/student-id-temporary-password
+
+jobs:
+  node-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check JavaScript syntax
+        run: |
+          find src -type f -name '*.js' -print0 | xargs -0 -n1 node --check
+      - name: Run backend tests when present
+        run: |
+          if compgen -G 'test/*.test.js' > /dev/null; then
+            node --test test/*.test.js
+          else
+            echo "No backend test files found; syntax checks completed."
+          fi

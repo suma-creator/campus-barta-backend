@@ -8,16 +8,23 @@ const { ApiError } = require('../errors');
 
 // Admin, Teacher and Student Login
 router.post('/login', async (req, res) => {
-  const { email, password } = req.body || {};
+  const { identifier, email: legacyEmail, password } = req.body || {};
+  const loginIdentifier = typeof identifier === 'string' ? identifier.trim() :
+    (typeof legacyEmail === 'string' ? legacyEmail.trim() : '');
 
-  if (
-    typeof email !== 'string' ||
-    typeof password !== 'string' ||
-    !email.trim() ||
-    !password
-  ) {
-    throw new ApiError(400, 'Email and password are required');
+  if (!loginIdentifier || typeof password !== 'string' || !password) {
+    throw new ApiError(400, 'Login ID and password are required');
   }
+
+  // Resolve Student ID or legacy email to the private Supabase Auth email.
+  const profile = await pool.query(
+    `SELECT email FROM public.users
+      WHERE lower(login_id) = lower($1) OR lower(email) = lower($1)
+      LIMIT 1`,
+    [loginIdentifier]
+  );
+  const authEmail = profile.rows[0]?.email;
+  if (!authEmail) throw new ApiError(401, 'Invalid Login ID or password');
 
   const supabaseUrl = process.env.SUPABASE_URL;
   const anonKey = process.env.SUPABASE_ANON_KEY;
@@ -35,7 +42,7 @@ router.post('/login', async (req, res) => {
         apikey: anonKey
       },
       body: JSON.stringify({
-        email: email.trim(),
+        email: authEmail,
         password
       })
     }
@@ -90,47 +97,6 @@ router.post('/login', async (req, res) => {
 });
 
 
-// Request Password Reset Email
-router.post('/forgot-password', async (req, res) => {
-  const { email } = req.body || {};
-
-  if (typeof email !== 'string' || !email.trim()) {
-    throw new ApiError(400, 'Email is required');
-  }
-
-  const supabaseUrl = process.env.SUPABASE_URL;
-  const anonKey = process.env.SUPABASE_ANON_KEY;
-  const redirectUrl = process.env.PASSWORD_RESET_REDIRECT_URL;
-
-  if (!supabaseUrl || !anonKey || !redirectUrl) {
-    throw new ApiError(500, 'Password reset configuration is missing');
-  }
-
-  const response = await fetch(
-    `${supabaseUrl.replace(/\/$/, '')}/auth/v1/recover?redirect_to=${encodeURIComponent(redirectUrl)}`,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        apikey: anonKey
-      },
-      body: JSON.stringify({
-        email: email.trim()
-      })
-    }
-  );
-
-  if (!response.ok) {
-    throw new ApiError(502, 'Unable to send password reset email');
-  }
-
-  res.json({
-    ok: true,
-    message: 'If an account exists with this email, a password reset email has been sent.'
-  });
-});
-
-
 // Get the currently authenticated user's profile
 router.get('/me', (req, res, next) => requireAuth(req, res, next, { allowPasswordChange: true }), async (req, res) => {
   const { rows } = await pool.query(
@@ -176,7 +142,7 @@ router.post('/change-password',
       throw new ApiError(400, 'New password must contain 8 to 128 characters');
     }
     const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-   const supabaseUrl = process.env.SUPABASE_URL?.replace(/\/+$/, '');
+    const supabaseUrl = process.env.SUPABASE_URL?.replace(/\/+$/, '');
     if (!serviceKey || !supabaseUrl) throw new ApiError(500, 'Password service is not configured');
     const response = await fetch(`${supabaseUrl}/auth/v1/admin/users/${encodeURIComponent(req.user.id)}`, {
       method: 'PUT',
