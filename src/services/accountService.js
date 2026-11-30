@@ -1,4 +1,5 @@
 
+const crypto = require('node:crypto');
 const { pool, withTx } = require('../db');
 const { audit } = require('../audit');
 const { ApiError } = require('../errors');
@@ -27,23 +28,20 @@ function optionalString(value, field, maxLength = 100) {
 
 function validateCommon(body) {
   const login_id = requiredString(body.login_id, 'login_id', 50);
-  const email = requiredString(body.email, 'email', 254).toLowerCase();
+  const email = optionalString(body.email, 'email', 254)?.toLowerCase() || null;
   const name = requiredString(body.name, 'name', 150);
-  const password = requiredString(body.password, 'password', 128);
+  const password = optionalString(body.password, 'password', 128);
   const department_id = requiredString(body.department_id, 'department_id', 36);
 
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new ApiError(400, 'A valid email address is required');
   }
-
-  if (password.length < 8) {
+  if (password && password.length < 8) {
     throw new ApiError(400, 'Password must contain at least 8 characters');
   }
-
   if (!UUID_RE.test(department_id)) {
     throw new ApiError(400, 'Invalid department_id');
   }
-
   return { login_id, email, name, password, department_id };
 }
 
@@ -122,6 +120,12 @@ async function createAccount(body, role, actorId) {
   }
 
   const common = validateCommon(body);
+  // Neither Students nor Teachers need an email-delivered setup link.
+  // Supabase Auth still requires an email identifier, so use a private,
+  // non-routable alias when the admin does not provide a university email.
+  // Both roles receive a server-generated temporary password for WhatsApp delivery.
+  common.email = common.email || `${common.login_id.toLowerCase().replace(/[^a-z0-9._-]/g, '-') }@users.campusbarta.invalid`;
+  common.password = crypto.randomBytes(18).toString('base64url');
 
   // Campus Barta pilot scope: ICT Department only.
   const department = await pool.query(
@@ -245,6 +249,7 @@ async function createAccount(body, role, actorId) {
     id: authUser.id,
     login_id: common.login_id,
     email: common.email,
+    temporary_password: common.password,
     name: common.name,
     role,
     status: 'active',
