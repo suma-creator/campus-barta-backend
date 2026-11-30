@@ -120,14 +120,12 @@ async function createAccount(body, role, actorId) {
   }
 
   const common = validateCommon(body);
-  // Students do not need a personal email or choose their own initial password.
-  // Keep Supabase's email/password provider by assigning a private, non-routable identity.
-  if (role === 'student') {
-    common.email = common.email || `${common.login_id.toLowerCase().replace(/[^a-z0-9._-]/g, '-') }@users.campusbarta.invalid`;
-    common.password = crypto.randomBytes(18).toString('base64url');
-  } else if (!common.email || !common.password) {
-    throw new ApiError(400, 'Teacher email and password are required');
-  }
+  // Neither Students nor Teachers need an email-delivered setup link.
+  // Supabase Auth still requires an email identifier, so use a private,
+  // non-routable alias when the admin does not provide a university email.
+  // Both roles receive a server-generated temporary password for WhatsApp delivery.
+  common.email = common.email || `${common.login_id.toLowerCase().replace(/[^a-z0-9._-]/g, '-') }@users.campusbarta.invalid`;
+  common.password = crypto.randomBytes(18).toString('base64url');
 
   // Campus Barta pilot scope: ICT Department only.
   const department = await pool.query(
@@ -251,7 +249,7 @@ async function createAccount(body, role, actorId) {
     id: authUser.id,
     login_id: common.login_id,
     email: common.email,
-    ...(role === 'student' ? { temporary_password: common.password } : {}),
+    temporary_password: common.password,
     name: common.name,
     role,
     status: 'active',
