@@ -1,4 +1,3 @@
-
 const crypto = require('node:crypto');
 const { pool, withTx } = require('../db');
 const { audit } = require('../audit');
@@ -33,7 +32,7 @@ function validateCommon(body) {
   const password = optionalString(body.password, 'password', 128);
   const department_id = requiredString(body.department_id, 'department_id', 36);
 
-  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
     throw new ApiError(400, 'A valid email address is required');
   }
   if (password && password.length < 8) {
@@ -45,8 +44,17 @@ function validateCommon(body) {
   return { login_id, email, name, password, department_id };
 }
 
+// Supabase Auth requires an email identifier even when a user has no personal email.
+// Encode the Login ID rather than replacing characters: this keeps aliases valid and
+// avoids collisions between different IDs that sanitize to the same string.
+function buildAuthEmail(loginId, email) {
+  if (email) return email.toLowerCase();
+  const encodedLoginId = Buffer.from(loginId, 'utf8').toString('hex');
+  return `login-${encodedLoginId}@users.campusbarta.invalid`;
+}
+
 async function createSupabaseUser({ email, password, name }) {
-  const supabaseUrl = process.env.SUPABASE_URL?.replace(/\/+$/, '');
+  const supabaseUrl = process.env.SUPABASE_URL?.replace(/\\/+$/, '');
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!supabaseUrl || !serviceKey) {
@@ -90,7 +98,7 @@ async function createSupabaseUser({ email, password, name }) {
 }
 
 async function deleteSupabaseUser(userId) {
-  const supabaseUrl = process.env.SUPABASE_URL?.replace(/\/+$/, '');
+  const supabaseUrl = process.env.SUPABASE_URL?.replace(/\\/+$/, '');
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!supabaseUrl || !serviceKey) return false;
@@ -124,7 +132,7 @@ async function createAccount(body, role, actorId) {
   // Supabase Auth still requires an email identifier, so use a private,
   // non-routable alias when the admin does not provide a university email.
   // Both roles receive a server-generated temporary password for WhatsApp delivery.
-  common.email = common.email || `${common.login_id.toLowerCase().replace(/[^a-z0-9._-]/g, '-') }@users.campusbarta.invalid`;
+  common.email = buildAuthEmail(common.login_id, common.email);
   common.password = crypto.randomBytes(18).toString('base64url');
 
   // Campus Barta pilot scope: ICT Department only.
@@ -166,7 +174,6 @@ async function createAccount(body, role, actorId) {
   }
 
   const authUser = await createSupabaseUser(common);
-  let databaseCreated = false;
 
   try {
     await withTx(async (c) => {
@@ -222,8 +229,6 @@ async function createAccount(body, role, actorId) {
         }
       );
     });
-
-    databaseCreated = true;
   } catch (error) {
     const deleted = await deleteSupabaseUser(authUser.id);
 
@@ -268,4 +273,4 @@ async function createAccount(body, role, actorId) {
   };
 }
 
-module.exports = { createAccount };
+module.exports = { createAccount, buildAuthEmail };
