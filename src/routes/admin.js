@@ -268,7 +268,7 @@ router.post('/users/:id/reset-password', async (req, res) => {
   if (!student) throw new ApiError(404, 'Active student not found');
 
   const temporaryPassword = crypto.randomBytes(18).toString('base64url');
-  const supabaseUrl = process.env.SUPABASE_URL?.replace(/\\/+$/, '');
+  const supabaseUrl = process.env.SUPABASE_URL?.replace(/\/+$/, '');
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   if (!supabaseUrl || !serviceKey) throw new ApiError(500, 'Password service is not configured');
 
