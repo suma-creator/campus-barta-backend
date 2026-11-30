@@ -183,7 +183,7 @@ router.post('/change-password',
       throw new ApiError(400, 'New password must contain 8 to 128 characters');
     }
     const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-    const supabaseUrl = process.env.SUPABASE_URL?.replace(/\\/+$/, '');
+    const supabaseUrl = process.env.SUPABASE_URL?.replace(/\/+$/, '');
     if (!serviceKey || !supabaseUrl) throw new ApiError(500, 'Password service is not configured');
     const response = await fetch(`${supabaseUrl}/auth/v1/admin/users/${encodeURIComponent(req.user.id)}`, {
       method: 'PUT',
