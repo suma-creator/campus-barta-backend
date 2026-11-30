@@ -19,7 +19,7 @@ router.post('/login', async (req, res) => {
   // Resolve Student ID or legacy email to the private Supabase Auth email.
   const profile = await pool.query(
     `SELECT email FROM public.users
-      WHERE login_id = $1 OR lower(email) = lower($1)
+      WHERE lower(login_id) = lower($1) OR lower(email) = lower($1)
       LIMIT 1`,
     [loginIdentifier]
   );
