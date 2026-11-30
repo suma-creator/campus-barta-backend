@@ -261,11 +261,11 @@ router.post('/users/:id/reset-password', async (req, res) => {
   if (!uuid.test(userId)) throw new ApiError(400, 'Invalid user ID');
 
   const { rows } = await pool.query(
-    "select id, role, login_id from users where id=$1 and status='active' and role='student'",
+    "select id, role, login_id from users where id=$1 and status='active' and role in ('student', 'teacher')",
     [userId]
   );
-  const student = rows[0];
-  if (!student) throw new ApiError(404, 'Active student not found');
+  const account = rows[0];
+  if (!account) throw new ApiError(404, 'Active student or teacher account not found');
 
   const temporaryPassword = crypto.randomBytes(18).toString('base64url');
   const supabaseUrl = process.env.SUPABASE_URL?.replace(/\/+$/, '');
@@ -279,16 +279,16 @@ router.post('/users/:id/reset-password', async (req, res) => {
   });
   if (!response.ok) {
     console.error('Supabase admin password reset failed:', response.status);
-    throw new ApiError(502, 'Could not reset the student password');
+    throw new ApiError(502, 'Could not reset the account password');
   }
 
   await withTx(async (client) => {
     await client.query('update users set must_change_password=true where id=$1', [userId]);
-    await audit(client, req.user.id, 'account.student.password_reset', 'user', userId,
-      null, { login_id: student.login_id });
+    await audit(client, req.user.id, `account.${account.role}.password_reset`, 'user', userId,
+      null, { login_id: account.login_id });
   });
 
-  res.json({ ok: true, login_id: student.login_id, temporary_password: temporaryPassword });
+  res.json({ ok: true, role: account.role, login_id: account.login_id, temporary_password: temporaryPassword });
 });
 
 // Enroll a student in selected courses. Only an administrator can change enrollment.
