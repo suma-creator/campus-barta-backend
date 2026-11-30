@@ -1,4 +1,5 @@
 
+const crypto = require('node:crypto');
 const { pool, withTx } = require('../db');
 const { audit } = require('../audit');
 const { ApiError } = require('../errors');
@@ -122,6 +123,14 @@ async function createAccount(body, role, actorId) {
   }
 
   const common = validateCommon(body);
+  // Students do not need a personal email or choose their own initial password.
+  // Keep Supabase's email/password provider by assigning a private, non-routable identity.
+  if (role === 'student') {
+    common.email = common.email || `${common.login_id.toLowerCase().replace(/[^a-z0-9._-]/g, '-') }@users.campusbarta.invalid`;
+    common.password = crypto.randomBytes(18).toString('base64url');
+  } else if (!common.email || !common.password) {
+    throw new ApiError(400, 'Teacher email and password are required');
+  }
 
   // Campus Barta pilot scope: ICT Department only.
   const department = await pool.query(
@@ -245,6 +254,7 @@ async function createAccount(body, role, actorId) {
     id: authUser.id,
     login_id: common.login_id,
     email: common.email,
+    ...(role === 'student' ? { temporary_password: common.password } : {}),
     name: common.name,
     role,
     status: 'active',
