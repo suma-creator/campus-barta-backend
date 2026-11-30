@@ -2,6 +2,7 @@ const crypto = require('node:crypto');
 const { pool, withTx } = require('../db');
 const { audit } = require('../audit');
 const { ApiError } = require('../errors');
+const { buildAuthEmail } = require('../utils/authEmail');
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -42,15 +43,6 @@ function validateCommon(body) {
     throw new ApiError(400, 'Invalid department_id');
   }
   return { login_id, email, name, password, department_id };
-}
-
-// Supabase Auth requires an email identifier even when a user has no personal email.
-// Encode the Login ID rather than replacing characters: this keeps aliases valid and
-// avoids collisions between different IDs that sanitize to the same string.
-function buildAuthEmail(loginId, email) {
-  if (email) return email.toLowerCase();
-  const encodedLoginId = Buffer.from(loginId, 'utf8').toString('hex');
-  return `login-${encodedLoginId}@users.campusbarta.invalid`;
 }
 
 async function createSupabaseUser({ email, password, name }) {
@@ -273,4 +265,4 @@ async function createAccount(body, role, actorId) {
   };
 }
 
-module.exports = { createAccount, buildAuthEmail };
+module.exports = { createAccount };
