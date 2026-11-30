@@ -32,7 +32,7 @@ function validateCommon(body) {
   const password = optionalString(body.password, 'password', 128);
   const department_id = requiredString(body.department_id, 'department_id', 36);
 
-  if (email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new ApiError(400, 'A valid email address is required');
   }
   if (password && password.length < 8) {
@@ -54,7 +54,7 @@ function buildAuthEmail(loginId, email) {
 }
 
 async function createSupabaseUser({ email, password, name }) {
-  const supabaseUrl = process.env.SUPABASE_URL?.replace(/\\/+$/, '');
+  const supabaseUrl = process.env.SUPABASE_URL?.replace(/\/+$/, '');
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!supabaseUrl || !serviceKey) {
@@ -98,7 +98,7 @@ async function createSupabaseUser({ email, password, name }) {
 }
 
 async function deleteSupabaseUser(userId) {
-  const supabaseUrl = process.env.SUPABASE_URL?.replace(/\\/+$/, '');
+  const supabaseUrl = process.env.SUPABASE_URL?.replace(/\/+$/, '');
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
   if (!supabaseUrl || !serviceKey) return false;
