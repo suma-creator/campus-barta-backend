@@ -1,7 +1,8 @@
-
+const crypto = require('node:crypto');
 const { pool, withTx } = require('../db');
 const { audit } = require('../audit');
 const { ApiError } = require('../errors');
+const { buildAuthEmail } = require('../utils/authEmail');
 
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -27,23 +28,20 @@ function optionalString(value, field, maxLength = 100) {
 
 function validateCommon(body) {
   const login_id = requiredString(body.login_id, 'login_id', 50);
-  const email = requiredString(body.email, 'email', 254).toLowerCase();
+  const email = optionalString(body.email, 'email', 254)?.toLowerCase() || null;
   const name = requiredString(body.name, 'name', 150);
-  const password = requiredString(body.password, 'password', 128);
+  const password = optionalString(body.password, 'password', 128);
   const department_id = requiredString(body.department_id, 'department_id', 36);
 
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
     throw new ApiError(400, 'A valid email address is required');
   }
-
-  if (password.length < 8) {
+  if (password && password.length < 8) {
     throw new ApiError(400, 'Password must contain at least 8 characters');
   }
-
   if (!UUID_RE.test(department_id)) {
     throw new ApiError(400, 'Invalid department_id');
   }
-
   return { login_id, email, name, password, department_id };
 }
 
@@ -122,16 +120,30 @@ async function createAccount(body, role, actorId) {
   }
 
   const common = validateCommon(body);
+  // Neither Students nor Teachers need an email-delivered setup link.
+  // Supabase Auth still requires an email identifier, so use a private,
+  // non-routable alias when the admin does not provide a university email.
+  // Both roles receive a server-generated temporary password for WhatsApp delivery.
+  common.email = buildAuthEmail(common.login_id, common.email);
+  common.password = crypto.randomBytes(18).toString('base64url');
+
+  // Campus Barta pilot scope: ICT Department only.
+  const department = await pool.query(
+    'SELECT id FROM departments WHERE id=$1 AND code=$2',
+    [common.department_id, 'ICT']
+  );
+  if (!department.rows[0]) throw new ApiError(400, 'এই পর্যায়ে শুধু ICT Department-এর account তৈরি করা যাবে');
 
   let extra = {};
 
   if (role === 'student') {
     const batch = requiredString(body.batch, 'batch', 30);
+    if (batch !== '2022-23') throw new ApiError(400, 'এই পর্যায়ে শুধু 2022-23 Batch-এর Student account তৈরি করা যাবে');
     const section = optionalString(body.section, 'section', 30);
 
     const semester = Number(body.current_semester);
-    if (!Number.isInteger(semester) || semester < 1 || semester > 12) {
-      throw new ApiError(400, 'current_semester must be between 1 and 12');
+    if (!Number.isInteger(semester) || semester < 1 || semester > 8) {
+      throw new ApiError(400, 'current_semester must be between 1 and 8');
     }
 
     extra = { batch, section, current_semester: semester };
@@ -154,15 +166,14 @@ async function createAccount(body, role, actorId) {
   }
 
   const authUser = await createSupabaseUser(common);
-  let databaseCreated = false;
 
   try {
     await withTx(async (c) => {
       await c.query(
         `INSERT INTO public.users
           (id, login_id, email, name, role, status, department_id,
-           batch, section, current_semester)
-         VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8, $9)`,
+           batch, section, current_semester, must_change_password)
+         VALUES ($1, $2, $3, $4, $5, 'active', $6, $7, $8, $9, $10)`,
         [
           authUser.id,
           common.login_id,
@@ -172,7 +183,8 @@ async function createAccount(body, role, actorId) {
           common.department_id,
           role === 'student' ? extra.batch : null,
           role === 'student' ? extra.section : null,
-          role === 'student' ? extra.current_semester : null
+          role === 'student' ? extra.current_semester : null,
+          true
         ]
       );
 
@@ -209,8 +221,6 @@ async function createAccount(body, role, actorId) {
         }
       );
     });
-
-    databaseCreated = true;
   } catch (error) {
     const deleted = await deleteSupabaseUser(authUser.id);
 
@@ -236,6 +246,7 @@ async function createAccount(body, role, actorId) {
     id: authUser.id,
     login_id: common.login_id,
     email: common.email,
+    temporary_password: common.password,
     name: common.name,
     role,
     status: 'active',
