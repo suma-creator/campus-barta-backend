@@ -28,23 +28,20 @@ function optionalString(value, field, maxLength = 100) {
 
 function validateCommon(body) {
   const login_id = requiredString(body.login_id, 'login_id', 50);
-  const email = requiredString(body.email, 'email', 254).toLowerCase();
+  const email = optionalString(body.email, 'email', 254)?.toLowerCase() || null;
   const name = requiredString(body.name, 'name', 150);
-  const password = requiredString(body.password, 'password', 128);
+  const password = optionalString(body.password, 'password', 128);
   const department_id = requiredString(body.department_id, 'department_id', 36);
 
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+  if (email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) {
     throw new ApiError(400, 'A valid email address is required');
   }
-
-  if (password.length < 8) {
+  if (password && password.length < 8) {
     throw new ApiError(400, 'Password must contain at least 8 characters');
   }
-
   if (!UUID_RE.test(department_id)) {
     throw new ApiError(400, 'Invalid department_id');
   }
-
   return { login_id, email, name, password, department_id };
 }
 
