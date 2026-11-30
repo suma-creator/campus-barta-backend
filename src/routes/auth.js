@@ -8,16 +8,23 @@ const { ApiError } = require('../errors');
 
 // Admin, Teacher and Student Login
 router.post('/login', async (req, res) => {
-  const { email, password } = req.body || {};
+  const { identifier, email: legacyEmail, password } = req.body || {};
+  const loginIdentifier = typeof identifier === 'string' ? identifier.trim() :
+    (typeof legacyEmail === 'string' ? legacyEmail.trim() : '');
 
-  if (
-    typeof email !== 'string' ||
-    typeof password !== 'string' ||
-    !email.trim() ||
-    !password
-  ) {
-    throw new ApiError(400, 'Email and password are required');
+  if (!loginIdentifier || typeof password !== 'string' || !password) {
+    throw new ApiError(400, 'Student ID and password are required');
   }
+
+  // Resolve Student ID or legacy email to the private Supabase Auth email.
+  const profile = await pool.query(
+    `SELECT email FROM public.users
+      WHERE login_id = $1 OR lower(email) = lower($1)
+      LIMIT 1`,
+    [loginIdentifier]
+  );
+  const authEmail = profile.rows[0]?.email;
+  if (!authEmail) throw new ApiError(401, 'Invalid Student ID or password');
 
   const supabaseUrl = process.env.SUPABASE_URL;
   const anonKey = process.env.SUPABASE_ANON_KEY;
@@ -35,7 +42,7 @@ router.post('/login', async (req, res) => {
         apikey: anonKey
       },
       body: JSON.stringify({
-        email: email.trim(),
+        email: authEmail,
         password
       })
     }
